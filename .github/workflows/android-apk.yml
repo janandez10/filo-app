@@ -25,17 +25,24 @@ jobs:
       SERVER_URL: ${{ vars.SERVER_URL }}
     steps:
       - uses: actions/checkout@v4
+        id: checkout
 
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
 
-      - uses: android-actions/setup-android@v3
-
-      - uses: gradle/actions/setup-gradle@v4
+      - name: Show build environment
+        id: env
+        run: |
+          {
+            echo "ANDROID_HOME=$ANDROID_HOME ANDROID_SDK_ROOT=$ANDROID_SDK_ROOT"
+            java -version 2>&1
+            ls "$ANDROID_HOME" "$ANDROID_HOME/platforms" "$ANDROID_HOME/build-tools" 2>&1 | head -40
+          } | tee "$RUNNER_TEMP/env.log"
 
       - name: Use private signing key if configured
+        id: signing
         env:
           KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
         run: |
@@ -48,6 +55,7 @@ jobs:
           fi
 
       - name: Build release APK
+        id: build
         working-directory: android
         run: |
           set -o pipefail
@@ -96,7 +104,12 @@ jobs:
         if: failure()
         run: |
           mkdir -p logout && cd logout
-          cp "$RUNNER_TEMP/build.log" build.log 2>/dev/null || echo "Build failed before Gradle ran (see Actions tab)." > build.log
+          cp "$RUNNER_TEMP/build.log" build.log 2>/dev/null || echo "Build failed before Gradle ran." > build.log
+          cat "$RUNNER_TEMP/env.log" >> build.log 2>/dev/null || true
+          cat >> build.log <<'STEPS'
+          ---- step outcomes ----
+          ${{ toJSON(steps) }}
+          STEPS
           git init -q -b apk-build-log
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
