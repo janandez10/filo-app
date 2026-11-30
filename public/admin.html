@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex">
+  <title>Ludo League Admin</title>
+  <link rel="icon" href="/img/icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Teko:wght@500;600&family=Rajdhani:wght@500;600;700&display=swap">
+  <link rel="stylesheet" href="/css/admin.css">
+</head>
+<body>
+  <header class="top">
+    <h1>Ludo League <span>Admin · Database</span></h1>
+    <div class="top-actions" id="top-actions" hidden>
+      <button id="refresh">Refresh</button>
+      <button id="csv">Export users (CSV)</button>
+      <button id="logout">Lock</button>
+    </div>
+  </header>
+
+  <main>
+    <form id="login" class="card login">
+      <h2>Enter admin key</h2>
+      <p>The key is the <code>ADMIN_KEY</code> value in your server's <code>.env</code> file.</p>
+      <input type="password" id="key" autocomplete="current-password" placeholder="Admin key" required>
+      <button type="submit">Open database</button>
+      <p class="err" id="login-err"></p>
+    </form>
+
+    <div id="dash" hidden>
+      <section class="stats" id="stats"></section>
+      <nav class="tabs">
+        <button data-tab="users" class="active">Users</button>
+        <button data-tab="transactions">Transactions</button>
+        <button data-tab="matches">Matches</button>
+      </nav>
+      <input id="filter" class="filter" placeholder="Filter rows…">
+      <div class="table-wrap"><table id="table"></table></div>
+    </div>
+  </main>
+  <script type="module" src="/js/admin.js"></script>
+</body>
+</html>

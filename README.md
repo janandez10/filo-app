@@ -1,0 +1,68 @@
+# 🎲 Ludo League
+
+Real-time online Ludo with coin stakes, weekly seasons and leaderboards, in the style of Matatu League.
+
+## Features
+
+**Accounts**
+- Create an account with username, email, an **MTN or Airtel Uganda** phone number and a strong password (8+ characters with upper case, lower case, a number and a symbol, and not containing the username).
+- The email is checked for a real mail domain, then **verified with a 6-digit code** sent by email. The phone number is checked against MTN (076/077/078/079) and Airtel (070/074/075) prefixes, then verified by SMS code.
+- **Log in** with username, verified phone number and password.
+- **Forgot password**: get a reset code by email and choose a new password. All sessions are logged out.
+- Passwords are hashed with scrypt, codes expire after 10 minutes with a 5-attempt limit, sessions use HttpOnly cookies, and login, sign-up and code requests are rate-limited.
+
+**Game**
+- A classic 15×15 Ludo board (red, blue, yellow, green yards, star safe squares, home columns), with a 3D dice you tap to roll.
+- A **20-second turn timer** with a countdown ring. When time runs out, the turn is auto-played. Three timeouts in a row forfeit an online match.
+- Standard rules: a 6 brings a token out, 6s, captures and getting a token home earn an extra roll, three 6s lose the turn, and you need the exact roll to finish.
+
+**Online play (Matatu League-style)**
+- Lobby with stakes of 200, 500, 1,000 or 2,000 coins, a list of online players with Free/Playing status, and the option to challenge a player directly.
+- Modes: **Quick Play** (one game), **Battle** (best of 3), **Knockout** (first token home wins) and **Party** (4 players).
+- The server runs every online game, so players can't cheat on dice or moves. Reconnecting puts you back into your match.
+- The winner takes the pot minus the house fee. Wins earn season points.
+- **Seasons** end every Wednesday at 12:00 PM EAT. The page shows standings, "your position", season bonus prizes and a countdown.
+- A live **ticker** announces winners, plus emotes during matches.
+- **Wallet**: balance, points, savings balance, daily free coins, and buy-coins/withdraw requests through MTN MoMo or Airtel Money. An admin approves each request.
+
+**Offline play**: Quick Play vs the computer, Battle AI (best of 3), 4-player AI, and Pass & Play on one device.
+
+## Run it
+
+You need **Node.js 22.13 or newer**. There's nothing to install: the app uses only Node's built-in modules, including `node:sqlite` for the database.
+
+```bash
+cp .env.example .env      # then edit it
+npm start                 # http://localhost:3000
+npm test                  # engine + validation tests
+```
+
+Without SMTP or SMS settings, the app runs in development mode. Verification codes are printed in the server console, and with `DEV_EXPOSE_CODES=true` they're also shown on screen.
+
+### Turning on real email codes
+Set `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS` and `MAIL_FROM` in `.env`. Any SMTP provider works (Gmail with an App Password, Zoho, Brevo, Mailgun, SendGrid).
+
+### Turning on real SMS codes (MTN / Airtel UG)
+Create an [Africa's Talking](https://africastalking.com) account, then set `AT_USERNAME`, `AT_API_KEY` and optionally `AT_SENDER_ID`.
+
+## Database access
+
+All data lives in one SQLite file, `data/ludo-league.db`. It has these tables: `users`, `verification_codes`, `sessions`, `matches`, `transactions` and `season_points`.
+
+- **Admin panel**: set `ADMIN_KEY` in `.env`, then open **`/admin`**. From there you can browse users, transactions and matches, approve or reject deposit and withdrawal requests, adjust coins, and export users to CSV.
+- **Direct access**: open the file with [DB Browser for SQLite](https://sqlitebrowser.org), or use `sqlite3 data/ludo-league.db`.
+
+Passwords and codes are stored only as hashes.
+
+## Deploying
+Any host that runs Node 22 and supports WebSockets works (Render, Railway, Fly.io or a VPS). Set `NODE_ENV=production`, `APP_SECRET`, `PUBLIC_URL` and your SMTP and SMS keys, serve over HTTPS, and keep `data/` on a persistent disk.
+
+## Project layout
+```
+server/   index.js (HTTP + WebSocket), routes.js (API), game-server.js (lobby, matchmaking, rooms, timers),
+          db.js, security.js, validators.js, mailer.js (SMTP), sms.js (Africa's Talking), ws.js, season.js
+public/   index.html + js/ (app, auth, game, board, engine shared with the server), css/, admin.html
+test/     node:test suites
+```
+
+> Real-money deposits and withdrawals are recorded as requests for manual processing. Wire up MTN MoMo / Airtel Money APIs, and check Uganda's gaming regulations, before taking real money.

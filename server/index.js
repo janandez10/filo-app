@@ -1,0 +1,86 @@
+import http from 'node:http';
+import { config } from './config.js';
+import './db.js';
+import { router } from './routes.js';
+import { HttpError, sendJson, readJson, serveStatic, SECURITY_HEADERS } from './http.js';
+import { parseCookies, sessionUserId, SESSION_COOKIE, clientIp } from './security.js';
+import { acceptUpgrade } from './ws.js';
+import { lobby } from './game-server.js';
+import { emailConfigured } from './mailer.js';
+import { smsConfigured } from './sms.js';
+
+const server = http.createServer(async (req, res) => {
+  for (const [k, v] of Object.entries(SECURITY_HEADERS)) res.setHeader(k, v);
+  const url = new URL(req.url, 'http://localhost');
+  const { pathname } = url;
+
+  if (!pathname.startsWith('/api/')) {
+    if ((req.method === 'GET' || req.method === 'HEAD') && serveStatic(req, res, pathname)) return;
+    if (req.method === 'GET' && !pathname.includes('.')) return serveStatic(req, res, '/index.html');
+    res.writeHead(404).end('Not found');
+    return;
+  }
+
+  const match = router.match(req.method, pathname);
+  if (!match) return sendJson(res, 404, { error: 'Not found' });
+
+  // CSRF defence for state-changing requests: require same-origin JSON.
+  if (req.method !== 'GET') {
+    const origin = req.headers.origin;
+    if (origin && new URL(origin).host !== req.headers.host) return sendJson(res, 403, { error: 'Bad origin' });
+    if (!String(req.headers['content-type'] || '').includes('application/json')) {
+      return sendJson(res, 415, { error: 'Content-Type must be application/json' });
+    }
+  }
+
+  const cookies = parseCookies(req.headers.cookie);
+  const setCookies = [];
+  const ctx = {
+    req, res, params: match.params, query: url.searchParams, cookies, ip: clientIp(req),
+    userId: sessionUserId(cookies[SESSION_COOKIE]),
+    setCookie: (c) => setCookies.push(c),
+    body: {},
+  };
+  try {
+    if (req.method !== 'GET') ctx.body = await readJson(req);
+    const data = await match.handler(ctx);
+    const headers = setCookies.length ? { 'Set-Cookie': setCookies } : {};
+    if (ctx.raw) {
+      res.writeHead(ctx.raw.status, { ...ctx.raw.headers, ...headers });
+      return res.end(ctx.raw.body);
+    }
+    sendJson(res, 200, data ?? { ok: true }, headers);
+  } catch (e) {
+    if (e instanceof HttpError) return sendJson(res, e.status, { error: e.message, ...e.extra });
+    console.error('[http]', req.method, pathname, e);
+    sendJson(res, 500, { error: 'Something went wrong. Please try again.' });
+  }
+});
+
+server.on('upgrade', (req, socket) => {
+  const url = new URL(req.url, 'http://localhost');
+  const origin = req.headers.origin;
+  if (url.pathname !== '/ws' || (origin && new URL(origin).host !== req.headers.host)) {
+    socket.end('HTTP/1.1 403 Forbidden\r\n\r\n');
+    return;
+  }
+  const userId = sessionUserId(parseCookies(req.headers.cookie)[SESSION_COOKIE]);
+  if (!userId) {
+    socket.end('HTTP/1.1 401 Unauthorized\r\n\r\n');
+    return;
+  }
+  const conn = acceptUpgrade(req, socket);
+  if (conn) lobby.connect(conn, userId);
+});
+
+server.listen(config.port, config.host, () => {
+  console.log(`\n  🎲 ${config.appName} running at ${config.publicUrl}`);
+  console.log(`     Database: ${config.dbPath}`);
+  console.log(`     Email: ${emailConfigured() ? 'SMTP ' + config.smtp.host : 'not configured (codes printed here)'}`);
+  console.log(`     SMS:   ${smsConfigured() ? "Africa's Talking (" + config.sms.atUsername + ')' : 'not configured (codes printed here)'}`);
+  console.log(`     Admin: ${config.adminKey ? config.publicUrl + '/admin' : 'disabled (set ADMIN_KEY)'}\n`);
+});
+
+for (const sig of ['SIGINT', 'SIGTERM']) {
+  process.on(sig, () => { server.close(); process.exit(0); });
+}

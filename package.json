@@ -1,0 +1,16 @@
+{
+  "name": "ludo-league",
+  "version": "1.0.0",
+  "description": "Ludo League — real-time online Ludo with coin stakes, seasons and leaderboards (Matatu League style).",
+  "type": "module",
+  "private": true,
+  "engines": {
+    "node": ">=22.13"
+  },
+  "scripts": {
+    "start": "node --no-warnings server/index.js",
+    "dev": "node --no-warnings --watch server/index.js",
+    "test": "node --no-warnings --test test/*.test.js"
+  },
+  "license": "UNLICENSED"
+}
