@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="ll_bg">#121212</color>
+    <color name="ic_launcher_background">#121212</color>
+
+    <style name="Theme.LudoLeague" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/ll_bg</item>
+        <item name="android:statusBarColor">@color/ll_bg</item>
+        <item name="android:navigationBarColor">@color/ll_bg</item>
+        <item name="android:colorAccent">#E3262F</item>
+        <item name="android:colorPrimary">#E3262F</item>
+    </style>
+</resources>

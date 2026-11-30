@@ -54,6 +54,21 @@ All data lives in one SQLite file, `data/ludo-league.db`. It has these tables: `
 
 Passwords and codes are stored only as hashes.
 
+## Android app (APK, Android 8.0+)
+
+The `android/` folder is a native Android app (minimum Android 8.0, API 26). It wraps Ludo League in a WebView:
+- It opens your Ludo League server for login, online play and the wallet. Back, cookies and the keyboard work the way they do in a native app.
+- The web client is **bundled inside the APK**. With no internet, or no server set yet, the app opens in **offline mode** with Quick Play, Battle AI, 4-Player AI and Pass & Play.
+- **Server settings** on the offline screen let you set your server address, such as `https://ludo.yourdomain.com` or `http://192.168.1.10:3000` on Wi-Fi.
+
+**Download:** every push to `main` builds a signed APK with GitHub Actions and publishes it on the repo's **Releases** page (`LudoLeague-vX.Y.Z.apk`). Open that page on your phone, download the APK and install it (allow "Install unknown apps" when asked).
+
+**Default server:** add a repository variable `SERVER_URL` (Settings → Secrets and variables → Actions → Variables) and the next build opens that server automatically.
+
+**Signing:** builds are signed with `android/keystore/ludo-league.jks`, password `ludoleague`. That's fine for sharing the APK directly. Before publishing on Google Play, create your own private keystore and add these repository secrets: `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` and `ANDROID_KEY_PASSWORD`.
+
+**Build locally:** open `android/` in Android Studio, or run `cd android && ./gradlew assembleRelease`. You need the Android SDK and JDK 17.
+
 ## Deploying
 Any host that runs Node 22 and supports WebSockets works (Render, Railway, Fly.io or a VPS). Set `NODE_ENV=production`, `APP_SECRET`, `PUBLIC_URL` and your SMTP and SMS keys, serve over HTTPS, and keep `data/` on a persistent disk.
 

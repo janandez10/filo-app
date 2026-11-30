@@ -171,6 +171,70 @@ function homeScreen() {
 }
 
 /* ------------------------------------------------------------------ */
+/* Offline guest mode (server unreachable — e.g. the Android app       */
+/* without internet). Games vs the computer still work.                */
+/* ------------------------------------------------------------------ */
+const OFFLINE_CONFIG = {
+  appName: 'Ludo League', stakes: [200, 500, 1000, 2000], turnSeconds: 20, houseFeePercent: 10,
+  season: { id: 'offline', endsAt: Date.now() }, prizes: [], devMode: false,
+};
+
+function enterOfflineMode() {
+  ctx.offline = true;
+  ctx.config = ctx.config || OFFLINE_CONFIG;
+  ctx.user = { username: 'Guest', coins: null, offline: true };
+}
+
+function offlineHomeScreen() {
+  app.innerHTML = `
+    <header class="topbar">
+      <div class="brand"><h1>Ludo League</h1><small>Online board game</small></div>
+      <div class="whoami"><b>Guest</b><small>Offline</small></div>
+    </header>
+    <section class="home-grid">
+      <div class="card panel">
+        <span class="art">📡</span>
+        <span class="tag tag-live">Offline</span>
+        <h2>Play Online</h2>
+        <p>Can't reach the Ludo League server. Check your internet connection to log in and play real players.</p>
+        <div class="card-foot"><span></span><button class="btn btn-red" data-retry>Retry</button></div>
+      </div>
+      <div class="card panel edge-purple">
+        <span class="art">🤖</span>
+        <span class="tag tag-team">Offline</span>
+        <h2>Practice</h2>
+        <p>Sharpen your game against the computer while you're offline.</p>
+      </div>
+    </section>
+    <section class="home-offline">
+      <button class="card panel edge-gold is-button" data-offline="quick"><span class="tag tag-off">Offline</span><h3>Quick Play</h3><p>One game vs the computer</p></button>
+      <button class="card panel edge-gold is-button" data-offline="battle"><span class="tag tag-off">Offline</span><h3>Battle AI</h3><p>Best-of-3 vs the computer</p></button>
+      <button class="card panel edge-gold is-button" data-offline="party"><span class="tag tag-off">Offline</span><h3>4-Player AI</h3><p>You vs three computers</p></button>
+      <button class="card panel edge-gold is-button" data-offline="pass"><span class="tag tag-off">Offline</span><h3>Pass &amp; Play</h3><p>2–4 friends, one device</p></button>
+    </section>
+    <nav class="bottom-nav">
+      <button class="btn" data-modal="rules">Rules</button>
+      <button class="btn" data-modal="theme">Theme</button>
+      <button class="btn" data-retry>Go online</button>
+      ${window.LudoApp ? '<button class="btn" data-server>Server settings</button>' : ''}
+    </nav>`;
+  app.querySelectorAll('[data-retry]').forEach((b) => {
+    b.onclick = () => {
+      if (window.LudoApp) {
+        if (!window.LudoApp.serverUrl()) return window.LudoApp.openSettings();
+        return window.LudoApp.reconnect();
+      }
+      location.hash = '';
+      location.reload();
+    };
+  });
+  $('[data-server]', app)?.addEventListener('click', () => window.LudoApp.openSettings());
+  app.querySelectorAll('[data-offline]').forEach((b) => { b.onclick = () => startOffline(b.dataset.offline); });
+  app.querySelectorAll('[data-modal]').forEach((b) => { b.onclick = () => MODALS[b.dataset.modal](); });
+  return null;
+}
+
+/* ------------------------------------------------------------------ */
 /* Online lobby                                                        */
 /* ------------------------------------------------------------------ */
 function lobbyScreen() {
@@ -497,6 +561,12 @@ function render() {
   ctx.cleanup?.();
   ctx.cleanup = null;
   if (route === 'game') route = 'home'; // refresh during an offline game
+  if (ctx.offline) {
+    ctx.route = 'home';
+    if (location.hash !== '#/home') history.replaceState(null, '', '#/home');
+    ctx.cleanup = offlineHomeScreen();
+    return;
+  }
   if (!ctx.user && !PUBLIC_ROUTES[route]) route = 'login';
   if (ctx.user && PUBLIC_ROUTES[route]) route = 'home';
   ctx.route = route;
@@ -508,12 +578,23 @@ function render() {
 
 window.addEventListener('hashchange', render);
 
+/** Android Back button (called by the app shell). Returns true when handled. */
+window.__llBack = () => {
+  const close = document.querySelector('#modal-root .modal-backdrop:last-child [data-close]');
+  if (close) { close.click(); return true; }
+  if (document.querySelector('#modal-root .modal-backdrop')) return true; // non-dismissible dialog
+  if (ctx.route === 'game' && ctx.activeGame) { ctx.activeGame.requestLeave(); return true; }
+  if (ctx.route && !['home', 'login'].includes(ctx.route)) { ctx.go(ctx.user ? 'home' : 'login'); return true; }
+  return false;
+};
+
 (async function boot() {
   app.innerHTML = '<div style="min-height:100dvh;display:grid;place-items:center"><span class="spinner"></span></div>';
   try {
     ctx.config = await api.get('/api/config');
   } catch {
-    app.innerHTML = '<div class="empty">Cannot reach the server. Check your connection and refresh.</div>';
+    enterOfflineMode();
+    render();
     return;
   }
   try {

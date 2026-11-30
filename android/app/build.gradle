@@ -1,0 +1,74 @@
+plugins {
+    id 'com.android.application'
+}
+
+// Server the app connects to. Override with:  SERVER_URL=https://your-server ./gradlew assembleRelease
+// (users can also change it inside the app from the offline screen → "Server settings").
+def serverUrl = (System.getenv('SERVER_URL') ?: findProperty('SERVER_URL') ?: '').toString().trim()
+def runNumber = (System.getenv('GITHUB_RUN_NUMBER') ?: '1').toInteger()
+
+// Release signing: CI secrets if provided, otherwise the bundled keystore (fine for sideloading;
+// use your own private keystore before publishing on Google Play).
+def ksFile = System.getenv('ANDROID_KEYSTORE_FILE') ?: "${rootDir}/keystore/ludo-league.jks"
+def ksPass = System.getenv('ANDROID_KEYSTORE_PASSWORD') ?: 'ludoleague'
+def ksAlias = System.getenv('ANDROID_KEY_ALIAS') ?: 'ludoleague'
+def keyPass = System.getenv('ANDROID_KEY_PASSWORD') ?: ksPass
+
+android {
+    namespace 'com.ludoleague.app'
+    compileSdk 35
+
+    defaultConfig {
+        applicationId 'com.ludoleague.app'
+        minSdk 26          // Android 8.0 Oreo
+        targetSdk 35
+        versionCode runNumber
+        versionName "1.0.${runNumber}"
+        buildConfigField 'String', 'SERVER_URL', "\"${serverUrl}\""
+    }
+
+    signingConfigs {
+        release {
+            storeFile file(ksFile)
+            storePassword ksPass
+            keyAlias ksAlias
+            keyPassword keyPass
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            signingConfig signingConfigs.release
+        }
+        debug {
+            applicationIdSuffix '.debug'
+        }
+    }
+
+    buildFeatures {
+        buildConfig true
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+
+    sourceSets {
+        main.assets.srcDirs += layout.buildDirectory.dir('generated/webassets')
+    }
+}
+
+// Bundle the web client (../public) so offline games work with no internet.
+def copyWeb = tasks.register('copyWebAssets', Copy) {
+    from(rootProject.file('../public')) {
+        exclude 'admin.html', 'js/admin.js', 'css/admin.css'
+    }
+    into(layout.buildDirectory.dir('generated/webassets'))
+}
+tasks.named('preBuild') { dependsOn copyWeb }
+
+dependencies {
+    implementation 'androidx.webkit:webkit:1.12.1'
+}
