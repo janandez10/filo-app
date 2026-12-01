@@ -1,0 +1,44 @@
+{
+  "name": "ludo-league-desktop",
+  "productName": "Ludo League",
+  "version": "1.0.0",
+  "description": "Ludo League for Windows",
+  "author": "Ludo League",
+  "license": "UNLICENSED",
+  "private": true,
+  "main": "main.js",
+  "scripts": {
+    "start": "electron .",
+    "dist:win": "electron-builder --win --x64 --publish never && electron-builder --win nsis --ia32 --publish never"
+  },
+  "devDependencies": {
+    "electron": "33.2.1",
+    "electron-builder": "25.1.8"
+  },
+  "build": {
+    "appId": "com.ludoleague.desktop",
+    "productName": "Ludo League",
+    "copyright": "Ludo League",
+    "directories": { "output": "dist", "buildResources": "build" },
+    "files": ["main.js", "preload.js", "server.json", "build/icon.png"],
+    "extraResources": [
+      { "from": "../public", "to": "web", "filter": ["**/*", "!admin.html", "!js/admin.js", "!css/admin.css"] }
+    ],
+    "win": {
+      "icon": "build/icon.png",
+      "target": ["nsis", "portable"]
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "Ludo League",
+      "artifactName": "LudoLeague-Setup-${version}-${arch}.${ext}"
+    },
+    "portable": {
+      "artifactName": "LudoLeague-Portable-${version}-${arch}.${ext}"
+    }
+  }
+}

@@ -82,7 +82,7 @@ export function createGame({ players, target = TOKENS_PER_PLAYER }) {
   if (players.length < 2 || players.length > 4) throw new Error('Ludo needs 2–4 players');
   const defaultColors = { 2: ['red', 'yellow'], 3: ['red', 'blue', 'yellow'], 4: COLORS }[players.length];
   const ps = players.map((p, i) => ({
-    id: p.id, name: p.name, isBot: !!p.isBot, color: p.color || defaultColors[i], out: false,
+    id: p.id, name: p.name, isBot: !!p.isBot, team: p.team || null, color: p.color || defaultColors[i], out: false,
   }));
   ps.sort((a, b) => COLORS.indexOf(a.color) - COLORS.indexOf(b.color));
   const tokens = {};

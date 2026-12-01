@@ -1,5 +1,7 @@
 # 🎲 Ludo League
 
+Available on the web, Android (8.0+) and Windows 10/11.
+
 Real-time online Ludo with coin stakes, weekly seasons and leaderboards, in the style of Matatu League.
 
 ## Features
@@ -68,6 +70,18 @@ The `android/` folder is a native Android app (minimum Android 8.0, API 26). It 
 **Signing:** builds are signed with `android/keystore/ludo-league.jks`, password `ludoleague`. That's fine for sharing the APK directly. Before publishing on Google Play, create your own private keystore and add these repository secrets: `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` and `ANDROID_KEY_PASSWORD`.
 
 **Build locally:** open `android/` in Android Studio, or run `cd android && ./gradlew assembleRelease`. You need the Android SDK and JDK 17.
+
+## Windows app (Windows 10 / 11)
+
+The `desktop/` folder is an Electron app with the same behaviour as the Android app: it opens your server, falls back to offline games when the server can't be reached, and has **Server settings** on the offline screen. It opens maximised, **F11** toggles full screen, and the ⛶ button in a game does the same.
+
+Every build publishes three files on the Releases page: a 64-bit installer, a 32-bit installer for older Windows 10 PCs, and a portable `.exe` that runs without installing. The app isn't code-signed yet, so Windows SmartScreen asks for confirmation the first time (**More info → Run anyway**).
+
+To run it from source: `cd desktop && npm install && npm start`.
+
+## Computer opponents (teams)
+
+Offline games pit you against football clubs defined in `public/js/teams.js`, each with a drawn shield badge. Edit that file to rename the teams, change their colours or emblems, or point `badge` at your own image file (only artwork you have the rights to use).
 
 ## Deploying
 Any host that runs Node 22 and supports WebSockets works (Render, Railway, Fly.io or a VPS). Set `NODE_ENV=production`, `APP_SECRET`, `PUBLIC_URL` and your SMTP and SMS keys, serve over HTTPS, and keep `data/` on a persistent disk.

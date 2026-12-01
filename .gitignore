@@ -10,3 +10,5 @@ android/build/
 android/app/build/
 android/local.properties
 *.apk
+desktop/node_modules/
+desktop/dist/

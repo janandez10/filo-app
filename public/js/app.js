@@ -2,7 +2,8 @@ import { api } from './api.js';
 import { socket } from './socket.js';
 import { esc, $, fmt, toast, modal, confirmModal, countdown } from './ui.js';
 import { loginScreen, registerScreen, verifyScreen, forgotScreen } from './auth.js';
-import { OfflineController, OnlineController } from './game.js';
+import { OfflineController, OnlineController, setFullscreen } from './game.js';
+import { pickTeams } from './teams.js';
 
 const app = document.getElementById('app');
 
@@ -200,7 +201,7 @@ function offlineHomeScreen() {
         <div class="card-foot"><span></span><button class="btn btn-red" data-retry>Retry</button></div>
       </div>
       <div class="card panel edge-purple">
-        <span class="art">🤖</span>
+        <span class="art">⚽</span>
         <span class="tag tag-team">Offline</span>
         <h2>Practice</h2>
         <p>Sharpen your game against the computer while you're offline.</p>
@@ -221,17 +222,35 @@ function offlineHomeScreen() {
   app.querySelectorAll('[data-retry]').forEach((b) => {
     b.onclick = () => {
       if (window.LudoApp) {
-        if (!window.LudoApp.serverUrl()) return window.LudoApp.openSettings();
+        if (!window.LudoApp.serverUrl()) return openServerSettings();
         return window.LudoApp.reconnect();
       }
       location.hash = '';
       location.reload();
     };
   });
-  $('[data-server]', app)?.addEventListener('click', () => window.LudoApp.openSettings());
+  $('[data-server]', app)?.addEventListener('click', openServerSettings);
   app.querySelectorAll('[data-offline]').forEach((b) => { b.onclick = () => startOffline(b.dataset.offline); });
   app.querySelectorAll('[data-modal]').forEach((b) => { b.onclick = () => MODALS[b.dataset.modal](); });
   return null;
+}
+
+/** Server address dialog for the app shells (Android uses its native dialog). */
+function openServerSettings() {
+  const shell = window.LudoApp;
+  if (!shell) return;
+  if (!shell.setServerUrl) return shell.openSettings();
+  const m = modal(`<h2>Server address</h2>
+    <p class="muted">Enter the address of your Ludo League server to log in and play online.</p>
+    <form data-f class="field"><input name="url" type="url" inputmode="url" placeholder="https://your-ludo-league-server.com" value="${esc(shell.serverUrl() || '')}">
+    <div class="modal-actions"><button type="button" class="btn" data-close>Cancel</button><button class="btn btn-red">Save</button></div></form>`);
+  $('[data-f]', m.el).onsubmit = (e) => {
+    e.preventDefault();
+    let v = e.target.url.value.trim();
+    if (v && !/^https?:\/\//i.test(v)) v = `https://${v}`;
+    m.close();
+    shell.setServerUrl(v);
+  };
 }
 
 /* ------------------------------------------------------------------ */
@@ -374,8 +393,10 @@ function mountGame(controller) {
   ctx.route = 'game';
   ctx.activeGame = controller;
   if (location.hash !== '#/game') history.replaceState(null, '', '#/game');
+  document.body.classList.add('in-game');
+  if (!window.LudoApp && matchMedia('(pointer: coarse)').matches) setFullscreen(true); // phones in a browser: board fills the screen
   controller.mount(app, { coins: ctx.user?.coins });
-  ctx.cleanup = () => { controller.destroy(); ctx.activeGame = null; };
+  ctx.cleanup = () => { controller.destroy(); ctx.activeGame = null; document.body.classList.remove('in-game'); };
 }
 
 function startOffline(kind) {
@@ -394,11 +415,11 @@ function startOffline(kind) {
     });
     return;
   }
-  const bots = ['Bot Kato', 'Bot Nakato', 'Bot Okello'];
+  const bots = pickTeams(3).map((t) => ({ name: t.name, team: t.id, isBot: true }));
   const cfg = {
-    quick: { title: 'Quick Play', players: [{ name: me }, { name: bots[0], isBot: true }] },
-    battle: { title: 'Battle AI', bestOf: 3, players: [{ name: me }, { name: bots[0], isBot: true }] },
-    party: { title: '4-Player AI', players: [{ name: me }, ...bots.map((name) => ({ name, isBot: true }))] },
+    quick: { title: 'Quick Play', players: [{ name: me }, bots[0]] },
+    battle: { title: 'Battle AI', bestOf: 3, players: [{ name: me }, bots[0]] },
+    party: { title: '4-Player AI', players: [{ name: me }, ...bots] },
   }[kind];
   mountGame(new OfflineController({ ...cfg, onExit: exit }));
 }

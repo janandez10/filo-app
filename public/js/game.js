@@ -5,6 +5,20 @@ import {
 import { BoardView, Dice, HEX } from './board.js';
 import { esc, fmt, sleep, modal, confirmModal, toast } from './ui.js';
 import { socket } from './socket.js';
+import { teamById, badgeSvg } from './teams.js';
+
+/** Full screen: native app shells first, then the browser Fullscreen API. */
+export function isFullscreen() {
+  if (window.LudoApp?.isFullscreen) return !!window.LudoApp.isFullscreen();
+  return !!document.fullscreenElement;
+}
+export async function setFullscreen(on) {
+  try {
+    if (window.LudoApp?.setFullscreen) { window.LudoApp.setFullscreen(!!on); return; }
+    if (on && !document.fullscreenElement) await document.documentElement.requestFullscreen?.({ navigationUI: 'hide' });
+    if (!on && document.fullscreenElement) await document.exitFullscreen?.();
+  } catch { /* not allowed here (e.g. iOS Safari) */ }
+}
 
 const EMOTES = ['😀', '😂', '😎', '😡', '😭', '👍', '🔥', '🎲', 'GG'];
 const TURN_MS = TURN_SECONDS * 1000;
@@ -27,7 +41,10 @@ export class GameView {
         <div class="game-bar">
           <button class="btn btn-sm" data-leave>‹ Leave</button>
           <div class="mode"><b data-title></b><small data-sub></small></div>
-          <div class="pill"><span class="coin"></span><span data-coins>${coins != null ? fmt(coins) : '—'}</span></div>
+          <div class="bar-right">
+            <div class="pill"><span class="coin"></span><span data-coins>${coins != null ? fmt(coins) : '—'}</span></div>
+            <button class="btn btn-sm fs-btn" data-fs type="button" title="Full screen (F11)" aria-label="Toggle full screen">⛶</button>
+          </div>
         </div>
         <div class="game-stage">
           <div class="side left"></div>
@@ -38,6 +55,7 @@ export class GameView {
     this.el = container.firstElementChild;
     this.board = new BoardView(this.el.querySelector('.board-wrap'), (i) => this.onToken(i));
     this.el.querySelector('[data-leave]').onclick = () => this.c.requestLeave();
+    this.el.querySelector('[data-fs]').onclick = () => setFullscreen(!isFullscreen());
     this.setMeta(controller.meta || {});
     this.raf = requestAnimationFrame(() => this.tick());
     this.keyHandler = (e) => {
@@ -73,9 +91,12 @@ export class GameView {
     for (const p of players) {
       const card = document.createElement('div');
       card.className = 'pcard';
+      card.dataset.color = p.color;
       card.style.setProperty('--pc', HEX[p.color]);
       const mine = this.isMine(p.color);
-      const label = p.isBot ? '🤖' : esc((p.name || '?')[0].toUpperCase());
+      const team = teamById(p.team);
+      const label = team ? badgeSvg(team) : p.isBot ? '⚽' : esc((p.name || '?')[0].toUpperCase());
+      if (team) card.classList.add('has-badge');
       card.innerHTML = `
         <div class="pav">
           <svg class="ring" viewBox="0 0 64 64"><circle class="bg" cx="32" cy="32" r="29"/><circle class="fg" cx="32" cy="32" r="29" stroke-dasharray="182.2" stroke-dashoffset="182.2"/></svg>
@@ -359,7 +380,7 @@ export class OfflineController {
     resultModal({
       won: humanWon,
       title: pass ? `${winner.name} wins!` : humanWon ? 'Victory!' : 'Defeat',
-      lines: [{ text: pass ? 'Great game!' : humanWon ? `You beat ${this.state.players.filter((p) => p.isBot).length > 1 ? 'the bots' : 'the bot'}.` : `${winner.name} got all four tokens home first.` }],
+      lines: [{ text: pass ? 'Great game!' : humanWon ? `You beat ${this.state.players.filter((p) => p.isBot).map((p) => p.name).join(', ')}.` : `${winner.name} got all four tokens home first.` }],
       primary: { label: 'Play again', onClick: () => { this.wins = {}; this.gameNo = 0; this.newGame(); } },
       secondary: { label: 'Home', onClick: () => { this.destroy(); this.o.onExit(); } },
     });

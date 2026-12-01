@@ -14,6 +14,8 @@ import android.os.Bundle;
 import android.text.InputType;
 import android.view.View;
 import android.view.WindowInsets;
+import android.view.WindowInsetsController;
+import android.view.WindowManager;
 import android.webkit.CookieManager;
 import android.webkit.JavascriptInterface;
 import android.webkit.WebChromeClient;
@@ -47,6 +49,7 @@ public class MainActivity extends Activity {
     private static final String LOCAL_URL = "https://" + ASSET_HOST + "/index.html";
     private static final String PREFS = "ludo_league";
     private static final String KEY_SERVER = "server_url";
+    private static final String KEY_FULLSCREEN = "fullscreen";
 
     private WebView web;
     private WebViewAssetLoader assetLoader;
@@ -67,6 +70,11 @@ public class MainActivity extends Activity {
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
         setContentView(root);
         applyInsets(root);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            getWindow().getAttributes().layoutInDisplayCutoutMode =
+                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
+        }
+        applyFullscreen();
 
         WebSettings s = web.getSettings();
         s.setJavaScriptEnabled(true);
@@ -110,6 +118,39 @@ public class MainActivity extends Activity {
             }
             return insets;
         });
+    }
+
+    private boolean isFullscreen() { return prefs.getBoolean(KEY_FULLSCREEN, true); }
+
+    /** Immersive full screen: status + navigation bars hidden, swipe from an edge to show them briefly. */
+    @SuppressWarnings("deprecation")
+    private void applyFullscreen() {
+        boolean on = isFullscreen();
+        View decor = getWindow().getDecorView();
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            getWindow().setDecorFitsSystemWindows(false);
+            WindowInsetsController c = getWindow().getInsetsController();
+            if (c == null) return;
+            if (on) {
+                c.hide(WindowInsets.Type.systemBars());
+                c.setSystemBarsBehavior(WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+            } else {
+                c.show(WindowInsets.Type.systemBars());
+            }
+        } else {
+            int flags = View.SYSTEM_UI_FLAG_LAYOUT_STABLE | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+                    | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN;
+            if (on) flags |= View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+                    | View.SYSTEM_UI_FLAG_FULLSCREEN;
+            decor.setSystemUiVisibility(flags);
+        }
+        decor.requestApplyInsets();
+    }
+
+    @Override
+    public void onWindowFocusChanged(boolean hasFocus) {
+        super.onWindowFocusChanged(hasFocus);
+        if (hasFocus) applyFullscreen();
     }
 
     private String serverUrl() {
@@ -229,6 +270,15 @@ public class MainActivity extends Activity {
 
         @JavascriptInterface
         public String version() { return BuildConfig.VERSION_NAME; }
+
+        @JavascriptInterface
+        public boolean isFullscreen() { return MainActivity.this.isFullscreen(); }
+
+        @JavascriptInterface
+        public void setFullscreen(boolean on) {
+            prefs.edit().putBoolean(KEY_FULLSCREEN, on).apply();
+            runOnUiThread(MainActivity.this::applyFullscreen);
+        }
     }
 
     @SuppressWarnings("deprecation")

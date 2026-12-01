@@ -386,3 +386,59 @@ body.has-ticker .board-wrap { width: min(calc(100dvh - 124px), calc(100vw - 32px
   *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
   .ticker-track { animation: none; left: 0; }
 }
+
+/* ==========================================================================
+   Team badges + full-screen game
+   ========================================================================== */
+.pcard.has-badge .pav .face { background: none; inset: 4px; }
+.pcard .pav .face .team-badge { width: 100%; height: 100%; filter: drop-shadow(0 2px 3px rgba(0,0,0,.5)); }
+.bar-right { display: flex; align-items: center; gap: 8px; }
+.fs-btn { font-size: 18px; line-height: 1; padding: 6px 10px; }
+
+/* During a game: no ticker, no page padding — the board takes the whole screen. */
+body.in-game .ticker { display: none; }
+body.in-game #app, body.in-game.has-ticker #app { padding: 0 6px; max-width: none; }
+body.in-game .game { padding-top: 0; }
+body.in-game .board-wrap { width: min(calc(100dvh - 64px), calc(100vw - 12px)); }
+@media (max-height: 600px) and (min-aspect-ratio: 4/3) {
+  body.in-game .board-wrap { width: min(calc(100dvh - 8px), calc(100vw - 12px)); }
+}
+@media (orientation: portrait), (max-width: 760px) {
+  body.in-game #app { padding: 0; }
+  body.in-game .game-bar { padding: 6px 8px; }
+  body.in-game .game-stage { gap: 8px; }
+  body.in-game .side { padding: 0 8px; gap: 8px; }
+  body.in-game .board-wrap { width: 100vw; max-width: calc(100dvh - 210px); min-width: 0; grid-row: 2; }
+}
+
+/* Badge fills the avatar frame */
+.pcard.has-badge .pav .face { display: block; padding: 2px; border: 0; box-shadow: none; }
+.pcard.has-badge .pav .face .team-badge { display: block; width: 100%; height: 100%; }
+/* Long club names wrap onto two lines instead of being cut */
+.pcard .pname { white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; line-height: .95; overflow-wrap: normal; word-break: normal; }
+
+/* Phones in portrait (like Ludo Buzz): two players above the board, two below, compact cards, board edge to edge. */
+@media (orientation: portrait) and (max-width: 760px) {
+  body.in-game .game { min-height: 100dvh; grid-template-rows: auto 1fr; }
+  body.in-game .game-stage {
+    grid-template-columns: 1fr 1fr;
+    grid-template-rows: auto auto auto auto;
+    grid-template-areas: "tl tr" "board board" "bl br" "em em";
+    align-content: center; gap: 8px 8px; padding: 0 0 8px;
+  }
+  body.in-game .side { display: contents; }
+  body.in-game .pcard { margin: 0 8px; grid-template-columns: 46px 1fr 50px; gap: 8px; padding: 6px 8px; align-self: stretch; }
+  body.in-game .pcard[data-color="blue"] { grid-area: tl; }
+  body.in-game .pcard[data-color="yellow"] { grid-area: tr; }
+  body.in-game .pcard[data-color="red"] { grid-area: bl; }
+  body.in-game .pcard[data-color="green"] { grid-area: br; }
+  body.in-game .pcard .pav { width: 46px; height: 46px; }
+  body.in-game .pcard .pname { font-size: 15px; padding-right: 0; letter-spacing: -.01em; }
+  body.in-game .pcard .pmeta { font-size: 12px; }
+  body.in-game .pcard .secs { top: 2px; right: 6px; left: auto; bottom: auto; font-size: 14px; z-index: 2; text-shadow: 0 1px 2px #000; }
+  body.in-game .pcard .dice-slot, body.in-game .pcard.active .dice-slot { grid-column: 3; grid-row: 1; min-height: 0; flex-direction: column; gap: 2px; }
+  body.in-game .pcard .dice-btn { transform: scale(.76); margin: -7px; }
+  body.in-game .pcard .hint { font-size: 10px; white-space: nowrap; }
+  body.in-game .board-wrap { grid-area: board; width: 100vw; max-width: calc(100dvh - 230px); justify-self: center; }
+  body.in-game .emotes { grid-area: em; }
+}
