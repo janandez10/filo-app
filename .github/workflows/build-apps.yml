@@ -21,6 +21,8 @@ env:
   # Optional repository variable (Settings → Secrets and variables → Actions → Variables):
   # the server both apps open by default. Users can also set it inside the apps.
   SERVER_URL: ${{ vars.SERVER_URL }}
+  # Version 1.1.N (N = run number); Android versionCode 100+N stays above the earlier 1.0.x builds.
+  APP_VERSION_NAME: 1.1.${{ github.run_number }}
 
 jobs:
   android:
@@ -49,13 +51,14 @@ jobs:
         working-directory: android
         run: |
           set -o pipefail
+          export APP_VERSION_CODE=$((100 + GITHUB_RUN_NUMBER))
           chmod +x gradlew
           ./gradlew --no-daemon assembleRelease 2>&1 | tee "$RUNNER_TEMP/build.log"
 
       - name: Collect APK
         run: |
           mkdir -p out
-          cp android/app/build/outputs/apk/release/app-release.apk "out/LudoLeague-v1.0.${GITHUB_RUN_NUMBER}.apk"
+          cp android/app/build/outputs/apk/release/app-release.apk "out/LudoLeague-v${APP_VERSION_NAME}.apk"
 
       - uses: actions/upload-artifact@v4
         with:
@@ -91,8 +94,7 @@ jobs:
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
         run: |
           set -o pipefail
-          VERSION="1.0.${GITHUB_RUN_NUMBER}"
-          npm pkg set version="$VERSION"
+          npm pkg set version="$APP_VERSION_NAME"
           printf '{ "serverUrl": "%s" }\n' "$SERVER_URL" > server.json
           {
             npm install --no-audit --no-fund
@@ -130,7 +132,7 @@ jobs:
         id: files
         run: |
           ls -la out
-          echo "version=1.0.${GITHUB_RUN_NUMBER}" >> "$GITHUB_OUTPUT"
+          echo "version=${APP_VERSION_NAME}" >> "$GITHUB_OUTPUT"
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2

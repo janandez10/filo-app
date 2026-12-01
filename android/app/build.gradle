@@ -6,6 +6,9 @@ plugins {
 // (users can also change it inside the app from the offline screen → "Server settings").
 def serverUrl = (System.getenv('SERVER_URL') ?: findProperty('SERVER_URL') ?: '').toString().trim()
 def runNumber = (System.getenv('GITHUB_RUN_NUMBER') ?: '1').toInteger()
+// Version: CI passes APP_VERSION_CODE / APP_VERSION_NAME; codes only ever increase so phones accept updates.
+def appVersionCode = (System.getenv('APP_VERSION_CODE') ?: "${100 + runNumber}").toInteger()
+def appVersionName = System.getenv('APP_VERSION_NAME') ?: "1.1.${runNumber}"
 
 // Release signing: CI secrets if provided, otherwise the bundled keystore (fine for sideloading;
 // use your own private keystore before publishing on Google Play).
@@ -22,8 +25,8 @@ android {
         applicationId 'com.ludoleague.app'
         minSdk 26          // Android 8.0 Oreo
         targetSdk 35
-        versionCode runNumber
-        versionName "1.0.${runNumber}"
+        versionCode appVersionCode
+        versionName appVersionName
         buildConfigField 'String', 'SERVER_URL', "\"${serverUrl}\""
     }
 
