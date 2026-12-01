@@ -102,13 +102,13 @@ body.has-ticker #app { padding-top: 34px; }
 .brand { border-left: 3px solid var(--accent); padding-left: 10px; }
 .brand h1 { margin: 0; font-family: var(--font-display); font-size: 40px; line-height: .85; letter-spacing: .02em; }
 .brand small { display: block; color: var(--muted); font-size: 13px; letter-spacing: .14em; text-transform: uppercase; }
-.whoami { text-align: right; background: none; border: 0; padding: 0; }
-.whoami b { display: block; font-family: var(--font-display); font-size: 32px; line-height: .9; }
+.whoami { text-align: right; background: none; border: 0; padding: 0; min-width: 0; max-width: 55%; }
+.whoami b { display: block; font-family: var(--font-display); font-size: 32px; line-height: .9; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .whoami small { color: var(--muted); font-size: 12px; letter-spacing: .14em; text-transform: uppercase; }
 
 /* -------- home grid -------- */
 .home-grid { display: grid; gap: 14px; grid-template-columns: 1.4fr 1fr; }
-.home-offline { display: grid; gap: 14px; grid-template-columns: repeat(4, 1fr); margin-top: 14px; }
+.home-offline { display: grid; gap: 14px; grid-template-columns: repeat(3, 1fr); margin-top: 14px; }
 .card { position: relative; padding: 16px 18px; min-height: 140px; display: flex; flex-direction: column; overflow: hidden; text-align: left; }
 .card.is-button { cursor: pointer; transition: transform .12s ease, border-color .15s; }
 .card.is-button:hover { transform: translateY(-2px); border-color: var(--line-2); }
@@ -146,7 +146,7 @@ body.has-ticker #app { padding-top: 34px; }
 .tabs { display: grid; grid-template-columns: 1fr 1fr; border-bottom: 1px solid var(--line); }
 .tab { background: none; border: 0; padding: 10px; font-family: var(--font-display); font-size: 24px; letter-spacing: .04em; color: var(--dim); text-transform: uppercase; }
 .tab.active { color: var(--text); background: var(--panel-2); box-shadow: inset 0 -2px 0 var(--accent); }
-.stakes { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; padding: 10px; }
+.stakes { display: grid; grid-template-columns: .7fr repeat(4, 1fr); gap: 8px; padding: 10px; }
 .stake { display: flex; align-items: center; justify-content: center; gap: 6px; border: 1px solid var(--line-2); background: var(--panel); border-radius: 6px; padding: 6px; font-family: var(--font-display); font-size: 24px; color: var(--muted); }
 .stake.active { color: var(--accent); border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent) inset; }
 .coin { width: 18px; height: 18px; border-radius: 50%; background: radial-gradient(circle at 35% 35%, #ffe08a, #c58b12 70%); border: 1px solid #8a5d06; display: inline-block; flex: none; }
@@ -154,6 +154,16 @@ body.has-ticker #app { padding-top: 34px; }
 .players { max-height: 360px; overflow: auto; }
 .player-row { display: flex; justify-content: space-between; align-items: center; width: 100%; padding: 9px 14px; background: none; border: 0; border-top: 1px solid rgba(255,255,255,0.04); font-size: 17px; text-transform: uppercase; letter-spacing: .02em; text-align: left; }
 .player-row:hover:not(:disabled) { background: var(--panel-2); }
+.player-row { gap: 10px; text-transform: none; }
+.player-row .pr-ava { flex: none; width: 34px; height: 34px; border-radius: 50%; display: grid; place-items: center; background: var(--panel-2); border: 1px solid var(--line-2); font-family: var(--font-display); font-size: 20px; color: var(--accent); }
+.player-row .pr-name { flex: 1; min-width: 0; display: flex; flex-direction: column; line-height: 1.15; }
+.player-row .pr-name b { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.player-row .pr-name small { color: var(--muted); font-size: 12px; }
+.player-row .pr-stake { flex: none; display: flex; align-items: center; gap: 5px; font-family: var(--font-display); font-size: 21px; color: var(--gold); }
+.player-row .free, .player-row .busy { flex: none; min-width: 74px; text-align: right; }
+.player-row:not(:disabled) .free { color: #fff; background: var(--accent); border-radius: 5px; padding: 2px 10px; text-align: center; }
+.player-row:disabled { opacity: .55; cursor: default; }
+.my-stake { padding: 0 12px 8px; font-size: 14px; }
 .player-row .free { font-family: var(--font-display); font-size: 20px; color: var(--muted); }
 .player-row .busy { font-family: var(--font-display); font-size: 20px; color: var(--accent); }
 .players-foot { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 10px 12px; border-top: 1px solid var(--line); flex-wrap: wrap; }
@@ -355,11 +365,12 @@ body.has-ticker .board-wrap { width: min(calc(100dvh - 124px), calc(100vw - 32px
 }
 @media (max-width: 900px) {
   .home-grid { grid-template-columns: 1fr; }
-  .home-offline { grid-template-columns: repeat(2, 1fr); }
+  .home-offline { grid-template-columns: repeat(3, 1fr); }
   .bottom-nav { grid-template-columns: repeat(3, 1fr); }
   .lobby { grid-template-columns: 1fr; }
   .lobby .col-mid { order: -1; }
-  .lobby .col-right { order: -2; }
+  .lobby .col-right { order: 1; }
+  .lobby .col-left { order: 2; }
   .auth-wrap { grid-template-columns: 1fr; }
   .auth-hero { display: none; }
 }
@@ -375,6 +386,7 @@ body.has-ticker .board-wrap { width: min(calc(100dvh - 124px), calc(100vw - 32px
 }
 @media (max-width: 520px) {
   .home-offline { grid-template-columns: 1fr 1fr; gap: 10px; }
+  .home-offline > :first-child { grid-column: 1 / -1; }
   .card { min-height: 120px; padding: 12px 14px; }
   .card h2 { font-size: 38px; } .card h3 { font-size: 28px; }
   .bottom-nav { grid-template-columns: repeat(2, 1fr); }
@@ -441,4 +453,14 @@ body.in-game .board-wrap { width: min(calc(100dvh - 64px), calc(100vw - 12px)); 
   body.in-game .pcard .hint { font-size: 10px; white-space: nowrap; }
   body.in-game .board-wrap { grid-area: board; width: 100vw; max-width: calc(100dvh - 230px); justify-self: center; }
   body.in-game .emotes { grid-area: em; }
+}
+
+/* Narrow phones: five stake tabs must fit on one row */
+@media (max-width: 520px) {
+  .stakes { gap: 5px; padding: 8px; grid-template-columns: .8fr repeat(4, 1fr); }
+  .stakes .stake { font-size: 17px; padding: 6px 2px; gap: 3px; min-width: 0; }
+  .stakes .stake .coin { display: none; }
+  .player-row { padding: 8px 10px; gap: 8px; }
+  .player-row .pr-stake { font-size: 18px; }
+  .player-row .free, .player-row .busy { min-width: 0; font-size: 17px; }
 }

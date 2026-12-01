@@ -1,0 +1,55 @@
+name: Server tests
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'server/**'
+      - 'test/**'
+      - 'public/js/engine.js'
+      - 'package.json'
+      - '.github/workflows/server-tests.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: ludo
+          POSTGRES_PASSWORD: ludo
+          POSTGRES_DB: ludo
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U ludo" --health-interval 5s --health-timeout 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.13.1'
+      - run: npm install
+      - name: Tests on SQLite
+        run: |
+          set -o pipefail
+          npm test 2>&1 | tee "$RUNNER_TEMP/sqlite.log"
+      - name: Tests on PostgreSQL
+        env:
+          DATABASE_URL: postgresql://ludo:ludo@localhost:5432/ludo
+        run: |
+          set -o pipefail
+          npm test 2>&1 | tee "$RUNNER_TEMP/postgres.log"
+      - name: Publish test log on failure
+        if: failure()
+        run: |
+          mkdir -p logout && cd logout
+          cp "$RUNNER_TEMP"/*.log . 2>/dev/null || echo "Failed before tests ran" > setup.log
+          git init -q -b server-test-log
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add . && git commit -q -m "Failed server tests (run ${GITHUB_RUN_NUMBER})"
+          git push -f "https://x-access-token:${{ github.token }}@github.com/${GITHUB_REPOSITORY}.git" server-test-log

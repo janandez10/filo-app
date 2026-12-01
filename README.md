@@ -1,15 +1,17 @@
 # 🎲 Ludo League
 
-Available on the web, Android (8.0+) and Windows 10/11.
+Available on the web and Android (8.0+).
+
+[![Deploy to Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https://github.com/janandez10/filo-app)
 
 Real-time online Ludo with coin stakes, weekly seasons and leaderboards, in the style of Matatu League.
 
 ## Features
 
 **Accounts**
-- Create an account with username, email, an **MTN or Airtel Uganda** phone number and a strong password (8+ characters with upper case, lower case, a number and a symbol, and not containing the username).
+- Create an account with your full name, email, an **MTN or Airtel Uganda** phone number and a strong password (8+ characters with upper case, lower case, a number and a symbol). A unique @handle is made from your name.
 - The email is checked for a real mail domain, then **verified with a 6-digit code** sent by email. The phone number is checked against MTN (076/077/078/079) and Airtel (070/074/075) prefixes, then verified by SMS code.
-- **Log in** with username, verified phone number and password.
+- **Log in** with your verified phone number and password. Your name replaces "Guest" everywhere once you're logged in.
 - **Forgot password**: get a reset code by email and choose a new password. All sessions are logged out.
 - Passwords are hashed with scrypt, codes expire after 10 minutes with a 5-attempt limit, sessions use HttpOnly cookies, and login, sign-up and code requests are rate-limited.
 
@@ -19,19 +21,20 @@ Real-time online Ludo with coin stakes, weekly seasons and leaderboards, in the 
 - Standard rules: a 6 brings a token out, 6s, captures and getting a token home earn an extra roll, three 6s lose the turn, and you need the exact roll to finish.
 
 **Online play (Matatu League-style)**
-- Lobby with stakes of 200, 500, 1,000 or 2,000 coins, a list of online players with Free/Playing status, and the option to challenge a player directly.
-- Modes: **Quick Play** (one game), **Battle** (best of 3), **Knockout** (first token home wins) and **Party** (4 players).
+- **Play Online** opens a list of everyone online, each with **their stake** (200, 500, 1,000 or 2,000 coins) and Free/Playing status. Tap a free player, confirm, and they get 30 seconds to accept — then a single game starts at that stake.
+- The stake tabs filter the list and set **your** stake, which is what other players see next to your name. **Find match** pairs you with anyone at your stake.
+- Extra modes: **Knockout** (first token home wins) and **Party** (4 players). Every match is one game — there are no best-of series.
 - The server runs every online game, so players can't cheat on dice or moves. Reconnecting puts you back into your match.
 - The winner takes the pot minus the house fee. Wins earn season points.
 - **Seasons** end every Wednesday at 12:00 PM EAT. The page shows standings, "your position", season bonus prizes and a countdown.
 - A live **ticker** announces winners, plus emotes during matches.
 - **Wallet**: balance, points, savings balance, daily free coins, and buy-coins/withdraw requests through MTN MoMo or Airtel Money. An admin approves each request.
 
-**Offline play**: Quick Play vs the computer, Battle AI (best of 3), 4-player AI, and Pass & Play on one device.
+**Offline play**: Quick Play vs the computer, 4-player AI, and Pass & Play on one device.
 
 ## Run it
 
-You need **Node.js 22.13 or newer**. There's nothing to install: the app uses only Node's built-in modules, including `node:sqlite` for the database.
+You need **Node.js 22.13 or newer**. Locally the app needs no packages: it uses Node's built-in `node:sqlite`. When `DATABASE_URL` is set it uses PostgreSQL through the `pg` package (`npm install`).
 
 ```bash
 cp .env.example .env      # then edit it
@@ -49,10 +52,12 @@ Create an [Africa's Talking](https://africastalking.com) account, then set `AT_U
 
 ## Database access
 
-All data lives in one SQLite file, `data/ludo-league.db`. It has these tables: `users`, `verification_codes`, `sessions`, `matches`, `transactions` and `season_points`.
+Tables: `users`, `verification_codes`, `sessions`, `matches`, `transactions` and `season_points`.
+- **Hosted (Render + Neon):** the data is in your Neon PostgreSQL database. Open the **SQL Editor / Tables** view in the Neon console, or connect any Postgres client (TablePlus, DBeaver, `psql`) with the connection string.
+- **Local:** one SQLite file, `data/ludo-league.db`.
 
 - **Admin panel**: set `ADMIN_KEY` in `.env`, then open **`/admin`**. From there you can browse users, transactions and matches, approve or reject deposit and withdrawal requests, adjust coins, and export users to CSV.
-- **Direct access**: open the file with [DB Browser for SQLite](https://sqlitebrowser.org), or use `sqlite3 data/ludo-league.db`.
+- **Local file**: open it with [DB Browser for SQLite](https://sqlitebrowser.org), or use `sqlite3 data/ludo-league.db`.
 
 Passwords and codes are stored only as hashes.
 
@@ -60,7 +65,7 @@ Passwords and codes are stored only as hashes.
 
 The `android/` folder is a native Android app (minimum Android 8.0, API 26). It wraps Ludo League in a WebView:
 - It opens your Ludo League server for login, online play and the wallet. Back, cookies and the keyboard work the way they do in a native app.
-- The web client is **bundled inside the APK**. With no internet, or no server set yet, the app opens in **offline mode** with Quick Play, Battle AI, 4-Player AI and Pass & Play.
+- The web client is **bundled inside the APK**. With no internet, or no server set yet, the app opens in **offline mode** with Quick Play, 4-Player AI and Pass & Play.
 - **Server settings** on the offline screen let you set your server address, such as `https://ludo.yourdomain.com` or `http://192.168.1.10:3000` on Wi-Fi.
 
 **Download:** every push to `main` builds a signed APK with GitHub Actions and publishes it on the repo's **Releases** page (`LudoLeague-vX.Y.Z.apk`). Open that page on your phone, download the APK and install it (allow "Install unknown apps" when asked).
@@ -71,25 +76,23 @@ The `android/` folder is a native Android app (minimum Android 8.0, API 26). It 
 
 **Build locally:** open `android/` in Android Studio, or run `cd android && ./gradlew assembleRelease`. You need the Android SDK and JDK 17.
 
-## Windows app (Windows 10 / 11)
-
-The `desktop/` folder is an Electron app with the same behaviour as the Android app: it opens your server, falls back to offline games when the server can't be reached, and has **Server settings** on the offline screen. It opens maximised, **F11** toggles full screen, and the ⛶ button in a game does the same.
-
-Every build publishes three files on the Releases page: a 64-bit installer, a 32-bit installer for older Windows 10 PCs, and a portable `.exe` that runs without installing. The app isn't code-signed yet, so Windows SmartScreen asks for confirmation the first time (**More info → Run anyway**).
-
-To run it from source: `cd desktop && npm install && npm start`.
-
 ## Computer opponents (teams)
 
 Offline games pit you against football clubs defined in `public/js/teams.js`, each with a drawn shield badge. Edit that file to rename the teams, change their colours or emblems, or point `badge` at your own image file (only artwork you have the rights to use).
 
-## Deploying
-Any host that runs Node 22 and supports WebSockets works (Render, Railway, Fly.io or a VPS). Set `NODE_ENV=production`, `APP_SECRET`, `PUBLIC_URL` and your SMTP and SMS keys, serve over HTTPS, and keep `data/` on a persistent disk.
+## Deploying (free: Render + Neon)
+1. **Database** — sign up at [neon.tech](https://neon.tech), create a project (region: *AWS Europe Frankfurt*), and copy the **connection string** (`postgresql://…?sslmode=require`).
+2. **Server** — click **Deploy to Render** above (or Render → New → Blueprint → this repo). `render.yaml` sets everything up; paste `DATABASE_URL`, `PUBLIC_URL` (your `https://….onrender.com` address), the SMTP and Africa's Talking values when asked. `APP_SECRET` and `ADMIN_KEY` are generated — find `ADMIN_KEY` under the service's **Environment** tab to open `/admin`.
+3. **App** — set the repository variable `SERVER_URL` to the Render address and re-run the *Build Android APK* workflow so the app opens your server by default.
+
+Render's free plan sleeps after 15 minutes without visitors; the first request after that takes ~30–60 s to wake it. Tables are created automatically on first start.
+
+Any other Node 22 host with WebSockets works too (Railway, Fly.io, a VPS): set `NODE_ENV=production`, `APP_SECRET`, `PUBLIC_URL`, `DATABASE_URL` (or keep the SQLite file on a persistent disk) and your SMTP/SMS keys, and serve over HTTPS.
 
 ## Project layout
 ```
-server/   index.js (HTTP + WebSocket), routes.js (API), game-server.js (lobby, matchmaking, rooms, timers),
-          db.js, security.js, validators.js, mailer.js (SMTP), sms.js (Africa's Talking), ws.js, season.js
+server/   index.js (HTTP + WebSocket), routes.js (API), game-server.js (lobby, stakes, challenges, rooms, timers),
+          db.js (PostgreSQL or SQLite), security.js, validators.js, mailer.js (SMTP), sms.js (Africa's Talking), ws.js, season.js
 public/   index.html + js/ (app, auth, game, board, engine shared with the server), css/, admin.html
 test/     node:test suites
 ```

@@ -1,6 +1,6 @@
 import http from 'node:http';
 import { config } from './config.js';
-import './db.js';
+import { initDb, dbKind } from './db.js';
 import { router } from './routes.js';
 import { HttpError, sendJson, readJson, serveStatic, SECURITY_HEADERS } from './http.js';
 import { parseCookies, sessionUserId, SESSION_COOKIE, clientIp } from './security.js';
@@ -13,6 +13,7 @@ const server = http.createServer(async (req, res) => {
   for (const [k, v] of Object.entries(SECURITY_HEADERS)) res.setHeader(k, v);
   const url = new URL(req.url, 'http://localhost');
   const { pathname } = url;
+  if (pathname === '/healthz') return sendJson(res, 200, { ok: true, online: lobby.onlineCount() });
 
   if (!pathname.startsWith('/api/')) {
     if ((req.method === 'GET' || req.method === 'HEAD') && serveStatic(req, res, pathname)) return;
@@ -37,11 +38,12 @@ const server = http.createServer(async (req, res) => {
   const setCookies = [];
   const ctx = {
     req, res, params: match.params, query: url.searchParams, cookies, ip: clientIp(req),
-    userId: sessionUserId(cookies[SESSION_COOKIE]),
+    userId: null,
     setCookie: (c) => setCookies.push(c),
     body: {},
   };
   try {
+    ctx.userId = await sessionUserId(cookies[SESSION_COOKIE]);
     if (req.method !== 'GET') ctx.body = await readJson(req);
     const data = await match.handler(ctx);
     const headers = setCookies.length ? { 'Set-Cookie': setCookies } : {};
@@ -57,14 +59,15 @@ const server = http.createServer(async (req, res) => {
   }
 });
 
-server.on('upgrade', (req, socket) => {
+server.on('upgrade', async (req, socket) => {
   const url = new URL(req.url, 'http://localhost');
   const origin = req.headers.origin;
   if (url.pathname !== '/ws' || (origin && new URL(origin).host !== req.headers.host)) {
     socket.end('HTTP/1.1 403 Forbidden\r\n\r\n');
     return;
   }
-  const userId = sessionUserId(parseCookies(req.headers.cookie)[SESSION_COOKIE]);
+  let userId = null;
+  try { userId = await sessionUserId(parseCookies(req.headers.cookie)[SESSION_COOKIE]); } catch (e) { console.error('[ws] auth', e.message); }
   if (!userId) {
     socket.end('HTTP/1.1 401 Unauthorized\r\n\r\n');
     return;
@@ -73,9 +76,10 @@ server.on('upgrade', (req, socket) => {
   if (conn) lobby.connect(conn, userId);
 });
 
+await initDb();
 server.listen(config.port, config.host, () => {
   console.log(`\n  🎲 ${config.appName} running at ${config.publicUrl}`);
-  console.log(`     Database: ${config.dbPath}`);
+  console.log(`     Database: ${dbKind() === 'postgres' ? 'PostgreSQL (DATABASE_URL)' : config.dbPath}`);
   console.log(`     Email: ${emailConfigured() ? 'SMTP ' + config.smtp.host : 'not configured (codes printed here)'}`);
   console.log(`     SMS:   ${smsConfigured() ? "Africa's Talking (" + config.sms.atUsername + ')' : 'not configured (codes printed here)'}`);
   console.log(`     Admin: ${config.adminKey ? config.publicUrl + '/admin' : 'disabled (set ADMIN_KEY)'}\n`);

@@ -16,8 +16,27 @@ const ctx = {
   cleanup: null,
   route: null,
   go(route) { if (location.hash !== `#/${route}`) location.hash = `#/${route}`; else render(); },
-  loggedIn(user) { ctx.user = user; startRealtime(); ctx.go('home'); },
+  loggedIn(user) { ctx.user = user; ctx.serverDown = false; cacheUser(user); startRealtime(); ctx.go('home'); },
+  retryServer: () => retryServer(),
+  openServerSettings: () => openServerSettings(),
 };
+
+/* Last signed-in user, remembered so the offline home can greet them by name. */
+const LAST_USER_KEY = 'll_last_user';
+function cacheUser(u) {
+  if (!u?.username) return;
+  try { localStorage.setItem(LAST_USER_KEY, JSON.stringify({ username: u.username, fullName: u.fullName || '' })); } catch { /* storage unavailable */ }
+}
+function readCachedUser() {
+  try {
+    const v = JSON.parse(localStorage.getItem(LAST_USER_KEY) || 'null');
+    return v && typeof v.username === 'string' && v.username ? v : null;
+  } catch { return null; }
+}
+function clearCachedUser() {
+  try { localStorage.removeItem(LAST_USER_KEY); } catch { /* storage unavailable */ }
+}
+const displayName = (u) => (u?.fullName || u?.username || '').trim();
 
 /* ------------------------------------------------------------------ */
 /* Theme                                                               */
@@ -58,27 +77,32 @@ function startRealtime() {
   socket.on('hello', (m) => {
     ctx.user = m.me;
     ctx.presence = m.presence;
+    if (m.stake) ctx.myStake = m.stake;
     m.ticker.forEach((t) => pushTicker(t.text));
     if (!m.ticker.length) pushTicker(`Season ends ${new Date(m.season.endsAt).toLocaleString('en-GB', { weekday: 'long', hour: '2-digit', minute: '2-digit' })} — climb the standings for UGX prizes!`);
     refreshChrome();
   });
   socket.on('me', (m) => { ctx.user = m.me; refreshChrome(); });
   socket.on('presence', (m) => { ctx.presence = m; refreshChrome(); });
+  socket.on('stake', (m) => { ctx.myStake = m.stake; refreshChrome(); });
   socket.on('ticker', (m) => pushTicker(m.item.text));
   socket.on('queued', (m) => { ctx.queued = m; refreshChrome(); });
   socket.on('unqueued', () => { ctx.queued = null; refreshChrome(); });
   socket.on('error', (m) => { if (ctx.route !== 'game') toast(m.msg, 'error'); });
   socket.on('challengeIn', showChallenge);
-  socket.on('challengeOut', (m) => toast(`Challenge sent to ${m.to.username} — waiting for reply…`));
+  socket.on('challengeOut', showWaiting);
   socket.on('challengeClosed', (m) => {
     challengeModal?.close();
+    waitingModal?.close();
     if (m.reason === 'declined') toast('Challenge declined', 'error');
-    if (m.reason === 'expired') toast('Challenge expired');
+    if (m.reason === 'expired') toast('No reply — challenge expired');
+    if (m.reason === 'offline') toast('That player went offline', 'error');
   });
   socket.on('match', (m) => {
     ctx.queued = null;
     if (ctx.route === 'game' && ctx.activeGame instanceof OnlineController) return; // handled by controller
     challengeModal?.close();
+    waitingModal?.close();
     openOnlineGame(m);
   });
 }
@@ -88,7 +112,8 @@ function showChallenge(m) {
   if (ctx.route === 'game') { socket.send({ t: 'challengeReply', id: m.id, accept: false }); return; }
   challengeModal?.close();
   challengeModal = modal(`<h2>Challenge!</h2>
-    <p><b class="gold">${esc(m.from.username)}</b> challenges you to <b>${esc(m.label)}</b> for <b>${fmt(m.stake)}</b> coins.</p>
+    <p><b class="gold">${esc(m.from.fullName || m.from.username)}</b> wants to play you for <b>${fmt(m.stake)}</b> coins.</p>
+    <p class="muted">Winner takes <b class="gold">${fmt(Math.floor(m.stake * 2 * (1 - ctx.config.houseFeePercent / 100)))}</b>.</p>
     <p class="muted" data-left>Expires in 30s</p>
     <div class="modal-actions"><button class="btn" data-no>Decline</button><button class="btn btn-red" data-yes>Accept</button></div>`,
   { onClose: () => { clearInterval(t); challengeModal = null; } });
@@ -101,6 +126,24 @@ function showChallenge(m) {
   challengeModal.el.querySelector('[data-no]').onclick = () => { socket.send({ t: 'challengeReply', id: m.id, accept: false }); challengeModal.close(); };
 }
 
+/** Sent a challenge: show who we're waiting on, with a countdown and Cancel. */
+let waitingModal = null;
+function showWaiting(m) {
+  waitingModal?.close();
+  const end = Date.now() + (m.expiresIn || 30) * 1000;
+  waitingModal = modal(`<h2>Waiting…</h2>
+    <div class="searching" style="margin:6px 0 10px"><span class="spinner"></span>
+      <span>Waiting for <b class="gold">${esc(m.to.fullName || m.to.username)}</b> to accept · ${fmt(m.stake)} coins</span></div>
+    <p class="muted" data-left>Expires in 30s</p>
+    <div class="modal-actions"><button class="btn" data-cancel>Cancel</button></div>`,
+  { onClose: () => { clearInterval(t); waitingModal = null; } });
+  const t = setInterval(() => {
+    const el = waitingModal?.el.querySelector('[data-left]');
+    if (el) el.textContent = `Expires in ${Math.max(0, Math.ceil((end - Date.now()) / 1000))}s`;
+  }, 500);
+  waitingModal.el.querySelector('[data-cancel]').onclick = () => { socket.send({ t: 'cancelChallenge' }); waitingModal.close(); };
+}
+
 let chromeRefreshers = [];
 function refreshChrome() { chromeRefreshers.forEach((f) => f()); }
 
@@ -110,7 +153,7 @@ function refreshChrome() { chromeRefreshers.forEach((f) => f()); }
 const topbar = () => `
   <header class="topbar">
     <div class="brand"><h1>Ludo League</h1><small>Online board game</small></div>
-    <button class="whoami" data-profile aria-label="Account"><b>${esc(ctx.user.username)}</b><small>Ranked account</small></button>
+    <button class="whoami" data-profile aria-label="Account"><b>${esc(displayName(ctx.user))}</b><small>Ranked account</small></button>
   </header>`;
 
 function wireTopbar() {
@@ -149,7 +192,6 @@ function homeScreen() {
     </section>
     <section class="home-offline">
       <button class="card panel edge-gold is-button" data-offline="quick"><span class="tag tag-off">Offline</span><h3>Quick Play</h3><p>One game vs the computer</p></button>
-      <button class="card panel edge-gold is-button" data-offline="battle"><span class="tag tag-off">Offline</span><h3>Battle AI</h3><p>Best-of-3 vs the computer</p></button>
       <button class="card panel edge-gold is-button" data-offline="party"><span class="tag tag-off">Offline</span><h3>4-Player AI</h3><p>You vs three computers</p></button>
       <button class="card panel edge-gold is-button" data-offline="pass"><span class="tag tag-off">Offline</span><h3>Pass &amp; Play</h3><p>2–4 friends, one device</p></button>
     </section>
@@ -180,17 +222,33 @@ const OFFLINE_CONFIG = {
   season: { id: 'offline', endsAt: Date.now() }, prizes: [], devMode: false,
 };
 
+/** Server unreachable: returning players get the offline home under their own name; everyone else must log in. */
 function enterOfflineMode() {
-  ctx.offline = true;
   ctx.config = ctx.config || OFFLINE_CONFIG;
-  ctx.user = { username: 'Guest', coins: null, offline: true };
+  const last = readCachedUser();
+  if (last) {
+    ctx.offline = true;
+    ctx.user = { username: last.username, fullName: last.fullName, coins: null, offline: true };
+  } else {
+    ctx.serverDown = true;
+    ctx.user = null;
+  }
+}
+
+function retryServer() {
+  if (window.LudoApp) {
+    if (!window.LudoApp.serverUrl()) return openServerSettings();
+    return window.LudoApp.reconnect();
+  }
+  location.hash = '';
+  location.reload();
 }
 
 function offlineHomeScreen() {
   app.innerHTML = `
     <header class="topbar">
       <div class="brand"><h1>Ludo League</h1><small>Online board game</small></div>
-      <div class="whoami"><b>Guest</b><small>Offline</small></div>
+      <div class="whoami"><b>${esc(displayName(ctx.user))}</b><small>Offline</small></div>
     </header>
     <section class="home-grid">
       <div class="card panel">
@@ -209,7 +267,6 @@ function offlineHomeScreen() {
     </section>
     <section class="home-offline">
       <button class="card panel edge-gold is-button" data-offline="quick"><span class="tag tag-off">Offline</span><h3>Quick Play</h3><p>One game vs the computer</p></button>
-      <button class="card panel edge-gold is-button" data-offline="battle"><span class="tag tag-off">Offline</span><h3>Battle AI</h3><p>Best-of-3 vs the computer</p></button>
       <button class="card panel edge-gold is-button" data-offline="party"><span class="tag tag-off">Offline</span><h3>4-Player AI</h3><p>You vs three computers</p></button>
       <button class="card panel edge-gold is-button" data-offline="pass"><span class="tag tag-off">Offline</span><h3>Pass &amp; Play</h3><p>2–4 friends, one device</p></button>
     </section>
@@ -219,16 +276,7 @@ function offlineHomeScreen() {
       <button class="btn" data-retry>Go online</button>
       ${window.LudoApp ? '<button class="btn" data-server>Server settings</button>' : ''}
     </nav>`;
-  app.querySelectorAll('[data-retry]').forEach((b) => {
-    b.onclick = () => {
-      if (window.LudoApp) {
-        if (!window.LudoApp.serverUrl()) return openServerSettings();
-        return window.LudoApp.reconnect();
-      }
-      location.hash = '';
-      location.reload();
-    };
-  });
+  app.querySelectorAll('[data-retry]').forEach((b) => { b.onclick = retryServer; });
   $('[data-server]', app)?.addEventListener('click', openServerSettings);
   app.querySelectorAll('[data-offline]').forEach((b) => { b.onclick = () => startOffline(b.dataset.offline); });
   app.querySelectorAll('[data-modal]').forEach((b) => { b.onclick = () => MODALS[b.dataset.modal](); });
@@ -257,10 +305,12 @@ function openServerSettings() {
 /* Online lobby                                                        */
 /* ------------------------------------------------------------------ */
 function lobbyScreen() {
-  let stake = ctx.config.stakes[0];
-  let tab = 'quick';
+  let filter = 'all';        // 'all' or a stake amount
+  let tab = 'players';
   let board = null;
   const prizes = ctx.config.prizes;
+  const myStake = () => ctx.myStake || ctx.config.stakes[0];
+  const initial = (n) => esc((n || '?').trim()[0].toUpperCase());
   app.innerHTML = `
     <section class="lobby">
       <div class="lobby-col col-left">
@@ -280,15 +330,15 @@ function lobbyScreen() {
 
       <div class="lobby-col col-mid">
         <div class="panel">
-          <div class="tabs"><button class="tab active" data-tab="quick">Quick Play</button><button class="tab" data-tab="grounds">Battle Grounds</button></div>
+          <div class="tabs"><button class="tab active" data-tab="players">Online players</button><button class="tab" data-tab="top">Top players</button></div>
           <div data-tabbody></div>
         </div>
       </div>
 
       <div class="lobby-col col-right">
         <div class="panel profile">
-          <div class="avatar">${esc(ctx.user.username[0].toUpperCase())}</div>
-          <div><div class="uname">${esc(ctx.user.username)}</div><div class="muted" style="font-size:13px">${esc(ctx.user.network)} · ${esc(ctx.user.phone)}</div></div>
+          <div class="avatar">${initial(displayName(ctx.user))}</div>
+          <div><div class="uname">${esc(displayName(ctx.user))}</div><div class="muted" style="font-size:13px">${esc(ctx.user.network)} · ${esc(ctx.user.phone)}</div></div>
           <div class="stat-grid">
             <div class="stat"><span class="lbl">BAL.</span><b data-bal></b></div>
             <div class="stat"><span class="lbl">PTS.</span><b data-pts></b></div>
@@ -297,7 +347,6 @@ function lobbyScreen() {
         </div>
         <button class="btn btn-red btn-block btn-hatch" data-modal="coins">Buy coins/withdraw</button>
         <div class="panel">
-          <div class="mode-row"><span class="ico">⚔️</span><div><b>Battle</b><small>Best of 3 <em>500</em></small></div><button class="btn btn-red btn-sm" data-queue="battle" data-stake="500">Play</button></div>
           <div class="mode-row"><span class="ico">🆚</span><div><b>Knockout</b><small>1st home wins <em>1,000</em></small></div><button class="btn btn-red btn-sm" data-queue="knockout" data-stake="1000">Play</button></div>
           <div class="mode-row"><span class="ico">👥</span><div><b>Party</b><small>4 players <em>200</em></small></div><button class="btn btn-red btn-sm" data-queue="party" data-stake="200">Play</button></div>
         </div>
@@ -308,24 +357,34 @@ function lobbyScreen() {
   const body = $('[data-tabbody]', app);
   const renderTab = () => {
     app.querySelectorAll('.tab').forEach((t) => t.classList.toggle('active', t.dataset.tab === tab));
-    if (tab === 'quick') {
+    if (tab === 'players') {
       const others = ctx.presence.players.filter((p) => p.id !== ctx.user.id);
+      const shown = filter === 'all' ? others : others.filter((p) => p.stake === filter);
       body.innerHTML = `
-        <div class="stakes">${ctx.config.stakes.map((s) => `<button class="stake ${s === stake ? 'active' : ''}" data-stake-pick="${s}"><span class="coin"></span>${fmt(s)}</button>`).join('')}</div>
-        <div class="players">${others.length ? others.map((p) => `
-          <button class="player-row" data-challenge="${p.id}" data-name="${esc(p.username)}" ${p.status !== 'free' ? 'disabled' : ''}>
-            <span>${esc(p.username)}</span>
-            <span class="${p.status === 'free' ? 'free' : 'busy'}">${p.status === 'free' ? 'FREE' : p.status === 'playing' ? 'PLAYING' : 'SEARCHING'}</span>
-          </button>`).join('') : '<div class="empty">No other players online right now.<br>Tap <b>Find match</b> and we\'ll pair you as soon as someone joins.</div>'}</div>
-        ${ctx.queued ? `<div class="searching"><span class="spinner"></span><span>Searching ${esc(ctx.queued.mode)} · ${fmt(ctx.queued.stake)} coins (${ctx.queued.waiting}/${ctx.queued.size})…</span><button class="btn btn-sm" style="margin-left:auto" data-cancel>Cancel</button></div>` : ''}
+        <div class="stakes">
+          <button class="stake ${filter === 'all' ? 'active' : ''}" data-filter="all">All</button>
+          ${ctx.config.stakes.map((s) => `<button class="stake ${s === filter ? 'active' : ''}" data-filter="${s}"><span class="coin"></span>${fmt(s)}</button>`).join('')}
+        </div>
+        <div class="my-stake">Your stake <b class="gold">${fmt(myStake())}</b> <span class="muted">— others see this next to your name</span></div>
+        <div class="players">${shown.length ? shown.map((p) => {
+          const free = p.status === 'free';
+          const name = p.fullName || p.username;
+          return `<button class="player-row" data-challenge="${p.id}" ${free ? '' : 'disabled'} aria-label="Play ${esc(name)} for ${fmt(p.stake)} coins">
+            <span class="pr-ava">${initial(name)}</span>
+            <span class="pr-name"><b>${esc(name)}</b><small>@${esc(p.username)}</small></span>
+            <span class="pr-stake"><span class="coin"></span>${fmt(p.stake)}</span>
+            <span class="${free ? 'free' : 'busy'}">${free ? 'PLAY' : p.status === 'playing' ? 'PLAYING' : 'SEARCHING'}</span>
+          </button>`;
+        }).join('') : `<div class="empty">${others.length ? `Nobody online at ${fmt(filter)} coins right now.<br>Tap <b>All</b> to see everyone.` : 'No other players online right now.<br>Tap <b>Find match</b> and we\'ll pair you as soon as someone joins.'}</div>`}</div>
+        ${ctx.queued ? `<div class="searching"><span class="spinner"></span><span>Searching · ${fmt(ctx.queued.stake)} coins (${ctx.queued.waiting}/${ctx.queued.size})…</span><button class="btn btn-sm" style="margin-left:auto" data-cancel>Cancel</button></div>` : ''}
         <div class="players-foot">
-          <button class="btn btn-red" data-queue="quick" ${ctx.queued ? 'disabled' : ''}>Find match · ${fmt(stake)}</button>
+          <button class="btn btn-red" data-queue="quick" ${ctx.queued ? 'disabled' : ''}>Find match · ${fmt(myStake())}</button>
           <span style="display:flex;gap:8px"><span class="chip chip-green"><span class="dot"></span>${fmt(ctx.presence.online)} ONLINE</span><span class="chip chip-red"><span class="dot"></span>${fmt(ctx.presence.playing)} PLAYING</span></span>
         </div>`;
     } else {
       const rows = board?.top || [];
       body.innerHTML = `<div class="players"><table class="table"><thead><tr><th>#</th><th>Player</th><th class="num">Wins</th><th class="num">Points</th></tr></thead><tbody>
-        ${rows.length ? rows.map((r) => `<tr class="${r.id === ctx.user.id ? 'me' : ''}"><td>${r.rank}</td><td>${esc(r.username)}</td><td class="num">${r.wins}</td><td class="num">${fmt(r.points)}</td></tr>`).join('') : '<tr><td colspan="4" class="empty">No ranked players yet this season.</td></tr>'}
+        ${rows.length ? rows.map((r) => `<tr class="${r.id === ctx.user.id ? 'me' : ''}"><td>${r.rank}</td><td>${esc(r.fullName || r.username)}</td><td class="num">${r.wins}</td><td class="num">${fmt(r.points)}</td></tr>`).join('') : '<tr><td colspan="4" class="empty">No ranked players yet this season.</td></tr>'}
         </tbody></table></div>`;
     }
   };
@@ -336,11 +395,11 @@ function lobbyScreen() {
     $('[data-sav]', app).textContent = fmt(ctx.user.savings);
     if (board) {
       $('[data-mypos]', app).textContent = board.me ? `YOUR POSITION #${board.me.rank}` : '';
-      $('[data-around]', app).innerHTML = board.around.map((r) => `<tr class="${r.id === ctx.user.id ? 'me' : ''}"><td>#${r.rank}</td><td>${r.id === ctx.user.id ? 'YOU' : esc(r.username.toUpperCase())}</td><td class="num">${fmt(r.points)}</td></tr>`).join('') || '<tr><td colspan="3" class="empty">—</td></tr>';
+      $('[data-around]', app).innerHTML = board.around.map((r) => `<tr class="${r.id === ctx.user.id ? 'me' : ''}"><td>#${r.rank}</td><td>${r.id === ctx.user.id ? 'YOU' : esc((r.fullName || r.username).toUpperCase())}</td><td class="num">${fmt(r.points)}</td></tr>`).join('') || '<tr><td colspan="3" class="empty">—</td></tr>';
     }
   };
 
-  const loadBoard = () => api.get('/api/leaderboard').then((b) => { board = b; renderSide(); if (tab === 'grounds') renderTab(); }).catch(() => {});
+  const loadBoard = () => api.get('/api/leaderboard').then((b) => { board = b; renderSide(); if (tab === 'top') renderTab(); }).catch(() => {});
   loadBoard();
   renderTab();
   renderSide();
@@ -350,14 +409,20 @@ function lobbyScreen() {
     const t = e.target.closest('button');
     if (!t || !app.contains(t)) return;
     if (t.dataset.tab) { tab = t.dataset.tab; renderTab(); }
-    else if (t.dataset.stakePick) { stake = Number(t.dataset.stakePick); renderTab(); }
-    else if (t.dataset.queue) {
-      const s = Number(t.dataset.stake || stake);
+    else if (t.dataset.filter) {
+      filter = t.dataset.filter === 'all' ? 'all' : Number(t.dataset.filter);
+      // Picking a stake tab also makes it your stake, so players at that stake can tap you.
+      if (filter !== 'all' && filter !== myStake()) { ctx.myStake = filter; socket.send({ t: 'setStake', stake: filter }); }
+      renderTab();
+    } else if (t.dataset.queue) {
+      const s = Number(t.dataset.stake || myStake());
       if (ctx.user.coins < s) return toast(`You need ${fmt(s)} coins — claim free coins or buy more`, 'error');
       socket.send({ t: 'queue', mode: t.dataset.queue, stake: s });
     } else if (t.hasAttribute('data-cancel')) socket.send({ t: 'cancelQueue' });
-    else if (t.dataset.challenge) challengePlayer(Number(t.dataset.challenge), t.dataset.name, stake);
-    else if (t.hasAttribute('data-back')) ctx.go('home');
+    else if (t.dataset.challenge) {
+      const p = ctx.presence.players.find((x) => x.id === Number(t.dataset.challenge));
+      if (p) confirmPlay(p);
+    } else if (t.hasAttribute('data-back')) ctx.go('home');
     else if (t.dataset.modal) MODALS[t.dataset.modal]();
   }
 
@@ -366,7 +431,7 @@ function lobbyScreen() {
   tickCd();
   const iv = setInterval(tickCd, 1000);
   const boardIv = setInterval(loadBoard, 30_000);
-  const refresher = () => { if (ctx.route === 'online') { renderSide(); if (tab === 'quick') renderTab(); } };
+  const refresher = () => { if (ctx.route === 'online') { renderSide(); if (tab === 'players') renderTab(); } };
   chromeRefreshers.push(refresher);
   return () => {
     clearInterval(iv); clearInterval(boardIv);
@@ -375,13 +440,16 @@ function lobbyScreen() {
   };
 }
 
-function challengePlayer(id, name, stake) {
-  const m = modal(`<h2>Challenge ${esc(name)}</h2>
-    <p class="muted">Stake <b class="gold">${fmt(stake)}</b> coins each. Winner takes ${fmt(Math.floor(stake * 2 * (1 - ctx.config.houseFeePercent / 100)))}.</p>
-    <div class="modal-actions"><button class="btn" data-mode="battle">Battle (best of 3)</button><button class="btn btn-red" data-mode="quick">Quick Play</button></div>`);
-  m.el.querySelectorAll('[data-mode]').forEach((b) => {
-    b.onclick = () => { socket.send({ t: 'challenge', to: id, stake, mode: b.dataset.mode }); m.close(); };
-  });
+/** Tapped a player: one game at their stake. */
+function confirmPlay(p) {
+  const name = p.fullName || p.username;
+  const win = Math.floor(p.stake * 2 * (1 - ctx.config.houseFeePercent / 100));
+  if (ctx.user.coins < p.stake) return toast(`You need ${fmt(p.stake)} coins to play ${name} — claim free coins or buy more`, 'error');
+  const m = modal(`<h2>Play ${esc(name)}?</h2>
+    <p>Stake <b class="gold">${fmt(p.stake)}</b> coins each · winner takes <b class="gold">${fmt(win)}</b>.</p>
+    <p class="muted">One game. ${esc(name)} has 30 seconds to accept.</p>
+    <div class="modal-actions"><button class="btn" data-close>Cancel</button><button class="btn btn-red" data-go>Continue</button></div>`);
+  $('[data-go]', m.el).onclick = () => { socket.send({ t: 'challenge', to: p.id }); m.close(); };
 }
 
 /* ------------------------------------------------------------------ */
@@ -400,7 +468,7 @@ function mountGame(controller) {
 }
 
 function startOffline(kind) {
-  const me = ctx.user.username;
+  const me = displayName(ctx.user) || 'You';
   const exit = () => ctx.go('home');
   if (kind === 'pass') {
     const m = modal(`<h2>Pass &amp; Play</h2><p class="muted">How many players on this device?</p>
@@ -418,7 +486,6 @@ function startOffline(kind) {
   const bots = pickTeams(3).map((t) => ({ name: t.name, team: t.id, isBot: true }));
   const cfg = {
     quick: { title: 'Quick Play', players: [{ name: me }, bots[0]] },
-    battle: { title: 'Battle AI', bestOf: 3, players: [{ name: me }, bots[0]] },
     party: { title: '4-Player AI', players: [{ name: me }, ...bots] },
   }[kind];
   mountGame(new OfflineController({ ...cfg, onExit: exit }));
@@ -446,7 +513,7 @@ const MODALS = {
       <h4>Finishing</h4><p>You need the exact number to reach home.</p>
       <h4>Online play</h4><ul>
         <li>Each player stakes coins. The winner takes the pot minus a ${ctx.config.houseFeePercent}% house fee.</li>
-        <li><b>Quick Play</b>: one game. <b>Battle</b>: best of 3. <b>Knockout</b>: the first player to get one token home wins. <b>Party</b>: four players, winner takes all.</li>
+        <li><b>Play online</b>: pick a player from the list and play one game at their stake. <b>Knockout</b>: the first player to get one token home wins. <b>Party</b>: four players, winner takes all.</li>
         <li>Wins earn season points (10 + stake/100). Losses still earn 1 point.</li>
         <li>Seasons end every Wednesday at 12:00 PM EAT. Top 50 share the season bonuses.</li></ul>
       </div>`);
@@ -550,7 +617,7 @@ const MODALS = {
 
 function profileModal() {
   const u = ctx.user;
-  const m = modal(`<h2>${esc(u.username)}</h2>
+  const m = modal(`<h2>${esc(displayName(u))}</h2>${u.fullName ? `<p class="muted" style="margin:-4px 0 6px">@${esc(u.username)}</p>` : ''}
     <div class="stat-grid" style="display:grid;grid-template-columns:1fr 1fr;gap:6px;margin:10px 0">
       <div class="stat"><span class="lbl">Coins</span><b>${fmt(u.coins)}</b></div>
       <div class="stat"><span class="lbl">Points</span><b>${fmt(u.points)}</b></div>
@@ -561,9 +628,10 @@ function profileModal() {
     </div>
     <div class="modal-actions"><button class="btn btn-red" data-logout>Log out</button></div>`);
   m.el.querySelector('[data-logout]').onclick = async () => {
-    if (!(await confirmModal({ title: 'Log out?', body: 'You can log back in with your username, phone and password.', ok: 'Log out' }))) return;
+    if (!(await confirmModal({ title: 'Log out?', body: 'You can log back in with your phone number and password.', ok: 'Log out' }))) return;
     await api.post('/api/auth/logout').catch(() => {});
     socket.disconnect();
+    clearCachedUser();
     ctx.user = null;
     m.close();
     ctx.go('login');
@@ -582,7 +650,7 @@ function render() {
   ctx.cleanup?.();
   ctx.cleanup = null;
   if (route === 'game') route = 'home'; // refresh during an offline game
-  if (ctx.offline) {
+  if (ctx.offline && ctx.user) {
     ctx.route = 'home';
     if (location.hash !== '#/home') history.replaceState(null, '', '#/home');
     ctx.cleanup = offlineHomeScreen();
@@ -621,6 +689,7 @@ window.__llBack = () => {
   try {
     const { user } = await api.get('/api/me');
     ctx.user = user;
+    cacheUser(user);
     startRealtime();
   } catch { /* not logged in */ }
   render();

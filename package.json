@@ -1,7 +1,7 @@
 {
   "name": "ludo-league",
   "version": "1.0.0",
-  "description": "Ludo League — real-time online Ludo with coin stakes, seasons and leaderboards (Matatu League style).",
+  "description": "Ludo League \u2014 real-time online Ludo with coin stakes, seasons and leaderboards (Matatu League style).",
   "type": "module",
   "private": true,
   "engines": {
@@ -10,7 +10,10 @@
   "scripts": {
     "start": "node --no-warnings server/index.js",
     "dev": "node --no-warnings --watch server/index.js",
-    "test": "node --no-warnings --test test/*.test.js"
+    "test": "node --no-warnings --test --test-concurrency=1 test/*.test.js"
   },
-  "license": "UNLICENSED"
+  "license": "UNLICENSED",
+  "dependencies": {
+    "pg": "^8.13.1"
+  }
 }

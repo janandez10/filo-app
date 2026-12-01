@@ -2,8 +2,9 @@
  * Real-time lobby + authoritative Ludo rooms over WebSocket.
  *
  * Client → server:
- *   {t:'queue', mode:'quick'|'battle'|'party', stake}   {t:'cancelQueue'}
- *   {t:'challenge', to:userId, stake, mode}             {t:'challengeReply', id, accept}
+ *   {t:'setStake', stake}  — the stake you are open to play for (shown next to your name in the lobby)
+ *   {t:'queue', mode:'quick'|'party'|'knockout', stake} {t:'cancelQueue'}
+ *   {t:'challenge', to:userId}  — played at the opponent's stake   {t:'challengeReply', id, accept}
  *   {t:'roll'}  {t:'move', token}  {t:'leave'}  {t:'emote', e}
  * Server → client:
  *   hello, me, presence, queued, unqueued, challengeIn, challengeOut, challengeClosed,
@@ -11,7 +12,7 @@
  */
 import crypto from 'node:crypto';
 import { config } from './config.js';
-import { q, tx, getUser, publicUser } from './db.js';
+import { one, tx, now, getUser, publicUser } from './db.js';
 import { currentSeason } from './season.js';
 import {
   createGame, applyRoll, applyMove, eliminate, chooseAIMove, legalMoves, currentPlayer,
@@ -19,7 +20,6 @@ import {
 
 const MODES = {
   quick: { size: 2, bestOf: 1, label: 'Quick Play' },
-  battle: { size: 2, bestOf: 3, label: 'Battle (best of 3)' },
   party: { size: 4, bestOf: 1, label: 'Party' },
   knockout: { size: 2, bestOf: 1, label: 'Knockout', target: 1 }, // first token home wins
 };
@@ -33,7 +33,7 @@ class Room {
     this.mode = mode;
     this.def = MODES[mode];
     this.stake = stake;
-    this.members = userIds.map((id) => ({ id, username: getUser(id).username }));
+    this.members = userIds.map((id) => ({ id, username: lobby.nameOf(id) }));
     this.seriesWins = Object.fromEntries(userIds.map((id) => [id, 0]));
     this.gameNo = 0;
     this.timer = null;
@@ -41,19 +41,18 @@ class Room {
   }
 
   /** Charge stakes atomically. Returns false if someone can't afford it. */
-  charge() {
+  async charge() {
     try {
-      tx(() => {
+      await tx(async (c) => {
         for (const m of this.members) {
-          const u = getUser(m.id);
-          if (!u || u.coins < this.stake) throw new Error(`${m.username} does not have enough coins`);
-          q('UPDATE users SET coins = coins - ? WHERE id=?').run(this.stake, m.id);
-          q("INSERT INTO transactions (user_id, type, amount, note) VALUES (?, 'stake', ?, ?)")
-            .run(m.id, this.stake, `${this.def.label} stake`);
+          const r = await c.run('UPDATE users SET coins = coins - ? WHERE id=? AND coins >= ?', [this.stake, m.id, this.stake]);
+          if (!r.changes) throw new Error(`${m.username} does not have enough coins`);
+          await c.run("INSERT INTO transactions (user_id, type, amount, note, created_at) VALUES (?, 'stake', ?, ?, ?)",
+            [m.id, this.stake, `${this.def.label} stake`, now()]);
         }
-        const r = q("INSERT INTO matches (mode, stake, players, pot, status) VALUES (?,?,?,?, 'playing')")
-          .run(this.mode, this.stake, JSON.stringify(this.members), this.pot);
-        this.matchId = Number(r.lastInsertRowid);
+        const r = await c.one("INSERT INTO matches (mode, stake, players, pot, status, started_at) VALUES (?,?,?,?, 'playing', ?) RETURNING id",
+          [this.mode, this.stake, JSON.stringify(this.members), this.pot, now()]);
+        this.matchId = Number(r.id);
       });
       return true;
     } catch (e) {
@@ -65,8 +64,8 @@ class Room {
   get pot() { return this.stake * this.members.length; }
   get payout() { return this.pot - Math.floor((this.pot * config.game.houseFeePercent) / 100); }
 
-  start() {
-    if (!this.charge()) return false;
+  async start() {
+    if (!(await this.charge())) return false;
     for (const m of this.members) this.lobby.refreshUser(m.id);
     this.newGame();
     return true;
@@ -200,24 +199,28 @@ class Room {
     this.settle(winner);
   }
 
-  settle(winner) {
+  async settle(winner) {
     this.closed = true;
     clearTimeout(this.timer);
     const season = currentSeason().id;
     const payout = this.payout;
     const winPts = 10 + Math.floor(this.stake / 100);
-    tx(() => {
-      q('UPDATE users SET coins = coins + ?, wins = wins + 1, games = games + 1, points = points + ? WHERE id=?').run(payout, winPts, winner.id);
-      q("INSERT INTO transactions (user_id, type, amount, note) VALUES (?, 'winnings', ?, ?)").run(winner.id, payout, `${this.def.label} win`);
-      for (const m of this.members) {
-        const pts = m.id === winner.id ? winPts : 1;
-        if (m.id !== winner.id) q('UPDATE users SET losses = losses + 1, games = games + 1, points = points + 1 WHERE id=?').run(m.id);
-        q(`INSERT INTO season_points (season, user_id, points, wins) VALUES (?,?,?,?)
-           ON CONFLICT(season, user_id) DO UPDATE SET points = points + excluded.points, wins = wins + excluded.wins`)
-          .run(season, m.id, pts, m.id === winner.id ? 1 : 0);
-      }
-      q("UPDATE matches SET winner_id=?, payout=?, status='finished', ended_at=datetime('now') WHERE id=?").run(winner.id, payout, this.matchId);
-    });
+    try {
+      await tx(async (c) => {
+        await c.run('UPDATE users SET coins = coins + ?, wins = wins + 1, games = games + 1, points = points + ? WHERE id=?', [payout, winPts, winner.id]);
+        await c.run("INSERT INTO transactions (user_id, type, amount, note, created_at) VALUES (?, 'winnings', ?, ?, ?)", [winner.id, payout, `${this.def.label} win`, now()]);
+        for (const m of this.members) {
+          const pts = m.id === winner.id ? winPts : 1;
+          if (m.id !== winner.id) await c.run('UPDATE users SET losses = losses + 1, games = games + 1, points = points + 1 WHERE id=?', [m.id]);
+          await c.run(`INSERT INTO season_points (season, user_id, points, wins) VALUES (?,?,?,?)
+             ON CONFLICT (season, user_id) DO UPDATE SET points = season_points.points + excluded.points, wins = season_points.wins + excluded.wins`,
+          [season, m.id, pts, m.id === winner.id ? 1 : 0]);
+        }
+        await c.run("UPDATE matches SET winner_id=?, payout=?, status='finished', ended_at=? WHERE id=?", [winner.id, payout, now(), this.matchId]);
+      });
+    } catch (e) {
+      console.error('[match] settle failed', this.matchId, e);
+    }
     const losers = this.members.filter((m) => m.id !== winner.id).map((m) => m.username).join(', ');
     this.lobby.ticker(`🏆 ${winner.name} won ${payout.toLocaleString()} coins vs ${losers} — congratulations!`);
     this.broadcast({ t: 'seriesOver', winner: winner.color, winnerId: winner.id, winnerName: winner.name, payout, points: winPts, room: this.info() });
@@ -233,6 +236,8 @@ class Room {
 class Lobby {
   constructor() {
     this.conns = new Map();      // userId -> Set<WsConnection>
+    this.users = new Map();      // userId -> { username, fullName, coins } (cache for presence)
+    this.userStake = new Map();  // userId -> stake they're open to play for
     this.userRoom = new Map();   // userId -> Room
     this.rooms = new Map();
     this.queues = new Map();     // "mode:stake" -> [userId]
@@ -243,20 +248,41 @@ class Lobby {
     setInterval(() => this.heartbeat(), 25_000).unref();
   }
 
-  connect(conn, userId) {
-    const user = getUser(userId);
+  remember(u) {
+    this.users.set(u.id, { username: u.username, fullName: u.full_name || u.username, coins: u.coins });
+  }
+
+  nameOf(id) { return this.users.get(id)?.fullName || this.users.get(id)?.username || 'Player'; }
+
+  async connect(conn, userId) {
+    let user;
+    try { user = await getUser(userId); } catch (e) { console.error('[ws] connect', e.message); }
     if (!user) return conn.close(4001, 'Unauthorized');
+    this.remember(user);
     if (!this.conns.has(userId)) this.conns.set(userId, new Set());
     this.conns.get(userId).add(conn);
-    conn.on('message', (msg) => this.onMessage(userId, msg));
+    if (!this.userStake.has(userId)) this.userStake.set(userId, this.defaultStake(user.coins));
+    conn.on('message', (msg) => this.onMessage(userId, msg).catch((e) => {
+      console.error('[ws] message', e);
+      this.sendTo(userId, { t: 'error', msg: 'Something went wrong — try again' });
+    }));
     conn.on('close', () => this.disconnect(userId, conn));
-    conn.send({ t: 'hello', me: publicUser(user), ticker: this.tickerLog.slice(-5), season: currentSeason(), presence: this.presence() });
+    conn.send({
+      t: 'hello', me: publicUser(user), stake: this.userStake.get(userId),
+      ticker: this.tickerLog.slice(-5), season: currentSeason(), presence: this.presence(),
+    });
     const room = this.userRoom.get(userId);
     if (room && room.state) {
       const me = room.playerFor(userId);
       conn.send({ t: 'match', room: room.info(), state: room.state, deadline: room.deadline, events: [], you: me?.color, resumed: true });
     }
     this.presenceSoon();
+  }
+
+  /** Highest stake the player can afford (at least the smallest one). */
+  defaultStake(coins = 0) {
+    const ok = config.game.stakes.filter((s) => s <= coins);
+    return ok.length ? ok[0] : config.game.stakes[0];
   }
 
   disconnect(userId, conn) {
@@ -274,6 +300,10 @@ class Lobby {
   isOnline(userId) { return this.conns.has(userId); }
   onlineCount() { return this.conns.size; }
   isBusy(userId) { return this.userRoom.has(userId) || this.userQueue.has(userId); }
+  hasChallenge(userId) {
+    for (const c of this.challenges.values()) if (c.from === userId || c.to === userId) return true;
+    return false;
+  }
 
   sendTo(userId, msg) {
     const set = this.conns.get(userId);
@@ -281,8 +311,11 @@ class Lobby {
   }
 
   refreshUser(userId) {
-    const u = getUser(userId);
-    if (u) this.sendTo(userId, { t: 'me', me: publicUser(u) });
+    getUser(userId).then((u) => {
+      if (!u) return;
+      this.remember(u);
+      this.sendTo(userId, { t: 'me', me: publicUser(u) });
+    }).catch((e) => console.error('[lobby] refresh', e.message));
   }
 
   ticker(text) {
@@ -296,14 +329,14 @@ class Lobby {
     const players = [];
     let playing = 0;
     for (const id of this.conns.keys()) {
-      const u = getUser(id);
+      const u = this.users.get(id);
       if (!u) continue;
       const status = this.userRoom.has(id) ? 'playing' : this.userQueue.has(id) ? 'searching' : 'free';
       if (status === 'playing') playing++;
-      players.push({ id, username: u.username, status });
+      players.push({ id, username: u.username, fullName: u.fullName, stake: this.userStake.get(id) || config.game.stakes[0], status });
     }
-    players.sort((a, b) => (a.status === 'free' ? 0 : 1) - (b.status === 'free' ? 0 : 1) || a.username.localeCompare(b.username));
-    return { online: players.length, playing, players: players.slice(0, 100) };
+    players.sort((a, b) => (a.status === 'free' ? 0 : 1) - (b.status === 'free' ? 0 : 1) || a.stake - b.stake || a.fullName.localeCompare(b.fullName));
+    return { online: players.length, playing, players: players.slice(0, 200) };
   }
 
   presenceSoon() {
@@ -312,7 +345,7 @@ class Lobby {
       this.presenceTimer = null;
       const p = this.presence();
       for (const id of this.conns.keys()) this.sendTo(id, { t: 'presence', ...p });
-    }, 500);
+    }, 400);
   }
 
   heartbeat() {
@@ -323,7 +356,7 @@ class Lobby {
 
   validStake(stake) { return config.game.stakes.includes(Number(stake)); }
 
-  onMessage(userId, msg) {
+  async onMessage(userId, msg) {
     if (!msg || typeof msg.t !== 'string') return;
     const room = this.userRoom.get(userId);
     if (['roll', 'move', 'leave', 'emote'].includes(msg.t)) {
@@ -331,26 +364,39 @@ class Lobby {
       return;
     }
     switch (msg.t) {
+      case 'setStake': return this.setStake(userId, Number(msg.stake));
       case 'queue': return this.enqueue(userId, msg.mode, Number(msg.stake));
       case 'cancelQueue': this.leaveQueue(userId); return this.sendTo(userId, { t: 'unqueued' });
-      case 'challenge': return this.challenge(userId, Number(msg.to), Number(msg.stake), msg.mode);
+      case 'challenge': return this.challenge(userId, Number(msg.to));
       case 'challengeReply': return this.reply(userId, msg.id, !!msg.accept);
+      case 'cancelChallenge':
+        for (const [id, c] of this.challenges) if (c.from === userId) this.closeChallenge(id, 'cancelled');
+        return;
       case 'ping': return this.sendTo(userId, { t: 'pong' });
       default:
     }
   }
 
-  canPlay(userId, stake) {
+  setStake(userId, stake) {
+    if (!this.validStake(stake)) return this.sendTo(userId, { t: 'error', msg: 'Invalid stake' });
+    this.userStake.set(userId, stake);
+    this.sendTo(userId, { t: 'stake', stake });
+    this.presenceSoon();
+  }
+
+  async canPlay(userId, stake) {
     if (this.userRoom.has(userId)) return 'You are already in a match';
-    const u = getUser(userId);
+    const u = await getUser(userId);
+    if (u) this.remember(u);
     if (!u || u.coins < stake) return `You need ${stake.toLocaleString()} coins for this stake`;
     return null;
   }
 
-  enqueue(userId, mode, stake) {
+  async enqueue(userId, mode, stake) {
     if (!MODES[mode] || !this.validStake(stake)) return this.sendTo(userId, { t: 'error', msg: 'Invalid match type' });
-    const err = this.canPlay(userId, stake);
+    const err = await this.canPlay(userId, stake);
     if (err) return this.sendTo(userId, { t: 'error', msg: err });
+    if (!this.isOnline(userId) || this.userRoom.has(userId)) return;
     this.leaveQueue(userId);
     const key = `${mode}:${stake}`;
     const list = this.queues.get(key) || [];
@@ -361,7 +407,7 @@ class Lobby {
     if (list.length >= MODES[mode].size) {
       const ids = list.splice(0, MODES[mode].size);
       ids.forEach((id) => this.userQueue.delete(id));
-      this.startRoom(mode, stake, ids);
+      await this.startRoom(mode, stake, ids);
     } else {
       list.forEach((id) => this.sendTo(id, { t: 'queued', mode, stake, waiting: list.length, size: MODES[mode].size }));
     }
@@ -378,31 +424,39 @@ class Lobby {
     this.presenceSoon();
   }
 
-  startRoom(mode, stake, ids) {
+  async startRoom(mode, stake, ids) {
+    if (ids.some((id) => this.userRoom.has(id))) {
+      ids.forEach((id) => this.sendTo(id, { t: 'error', msg: 'Match cancelled: a player is already in another match' }));
+      return;
+    }
     const room = new Room(this, { mode, stake, userIds: ids });
     ids.forEach((id) => this.userRoom.set(id, room));
     this.rooms.set(room.id, room);
-    if (!room.start()) {
-      ids.forEach((id) => this.userRoom.delete(id));
+    this.presenceSoon();
+    if (!(await room.start())) {
+      ids.forEach((id) => { if (this.userRoom.get(id) === room) this.userRoom.delete(id); });
       this.rooms.delete(room.id);
     }
     this.presenceSoon();
   }
 
-  challenge(from, to, stake, mode = 'quick') {
-    if (!['quick', 'battle'].includes(mode)) mode = 'quick';
-    if (from === to) return;
-    if (!this.validStake(stake)) return this.sendTo(from, { t: 'error', msg: 'Invalid stake' });
-    const err = this.canPlay(from, stake);
+  /** Tap a player in the lobby → challenge them at THEIR listed stake. Always a single Quick Play game. */
+  async challenge(from, to) {
+    if (!to || from === to) return;
+    const stake = this.userStake.get(to);
+    if (!this.isOnline(to) || this.isBusy(to) || !stake) return this.sendTo(from, { t: 'error', msg: 'That player is not available right now' });
+    if (this.hasChallenge(to)) return this.sendTo(from, { t: 'error', msg: `${this.nameOf(to)} is answering another challenge — try again shortly` });
+    for (const [id, c] of this.challenges) if (c.from === from) this.closeChallenge(id, 'cancelled');
+    const err = await this.canPlay(from, stake);
     if (err) return this.sendTo(from, { t: 'error', msg: err });
-    if (!this.isOnline(to) || this.isBusy(to)) return this.sendTo(from, { t: 'error', msg: 'That player is not available right now' });
     const id = crypto.randomUUID();
+    const mode = 'quick';
     const c = { id, from, to, stake, mode, timer: setTimeout(() => this.closeChallenge(id, 'expired'), 30_000) };
     this.challenges.set(id, c);
-    const fromUser = getUser(from);
-    const toUser = getUser(to);
-    this.sendTo(to, { t: 'challengeIn', id, from: { id: from, username: fromUser.username }, stake, mode, label: MODES[mode].label });
-    this.sendTo(from, { t: 'challengeOut', id, to: { id: to, username: toUser.username }, stake, mode });
+    const fromU = this.users.get(from);
+    const toU = this.users.get(to);
+    this.sendTo(to, { t: 'challengeIn', id, from: { id: from, username: fromU.username, fullName: fromU.fullName }, stake, mode, label: MODES[mode].label, expiresIn: 30 });
+    this.sendTo(from, { t: 'challengeOut', id, to: { id: to, username: toU.username, fullName: toU.fullName }, stake, mode, expiresIn: 30 });
   }
 
   closeChallenge(id, reason) {
@@ -414,22 +468,23 @@ class Lobby {
     this.sendTo(c.to, { t: 'challengeClosed', id, reason });
   }
 
-  reply(userId, id, accept) {
+  async reply(userId, id, accept) {
     const c = this.challenges.get(id);
     if (!c || c.to !== userId) return;
     if (!accept) return this.closeChallenge(id, 'declined');
     clearTimeout(c.timer);
     this.challenges.delete(id);
-    const err = this.canPlay(c.from, c.stake) || this.canPlay(c.to, c.stake);
-    if (err) {
+    const err = (await this.canPlay(c.from, c.stake)) || (await this.canPlay(c.to, c.stake));
+    if (err || !this.isOnline(c.from)) {
       this.sendTo(c.from, { t: 'challengeClosed', id, reason: 'unavailable' });
       this.sendTo(c.to, { t: 'challengeClosed', id, reason: 'unavailable' });
-      return this.sendTo(userId, { t: 'error', msg: err });
+      return this.sendTo(userId, { t: 'error', msg: err || 'That player went offline' });
     }
     this.leaveQueue(c.from);
     this.leaveQueue(c.to);
     this.sendTo(c.from, { t: 'challengeClosed', id, reason: 'accepted' });
-    this.startRoom(c.mode, c.stake, [c.from, c.to]);
+    this.sendTo(c.to, { t: 'challengeClosed', id, reason: 'accepted' });
+    await this.startRoom(c.mode, c.stake, [c.from, c.to]);
   }
 }
 

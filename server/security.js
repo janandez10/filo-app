@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import { promisify } from 'node:util';
 import { config } from './config.js';
-import { q } from './db.js';
+import { one, run, now } from './db.js';
 
 const scrypt = promisify(crypto.scrypt);
 const SCRYPT = { N: 16384, r: 8, p: 1, keylen: 64 };
@@ -55,36 +55,38 @@ const MAX_ATTEMPTS = 5;
 const codeHash = (userId, channel, purpose, code) => sha256(`${config.secret}:${userId}:${channel}:${purpose}:${code}`);
 
 /** Create a fresh 6-digit code (invalidates earlier ones). Returns { code } or { error, retryIn }. */
-export function issueCode(userId, channel, purpose) {
-  const last = q(
+export async function issueCode(userId, channel, purpose) {
+  const last = await one(
     'SELECT created_at FROM verification_codes WHERE user_id=? AND channel=? AND purpose=? ORDER BY id DESC LIMIT 1',
-  ).get(userId, channel, purpose);
-  const now = Date.now();
-  if (last && now - last.created_at < RESEND_COOLDOWN_MS) {
-    return { error: 'Please wait before requesting another code', retryIn: Math.ceil((RESEND_COOLDOWN_MS - (now - last.created_at)) / 1000) };
+    [userId, channel, purpose],
+  );
+  const t = Date.now();
+  if (last && t - last.created_at < RESEND_COOLDOWN_MS) {
+    return { error: 'Please wait before requesting another code', retryIn: Math.ceil((RESEND_COOLDOWN_MS - (t - last.created_at)) / 1000) };
   }
-  q('UPDATE verification_codes SET consumed=1 WHERE user_id=? AND channel=? AND purpose=? AND consumed=0').run(userId, channel, purpose);
+  await run('UPDATE verification_codes SET consumed=1 WHERE user_id=? AND channel=? AND purpose=? AND consumed=0', [userId, channel, purpose]);
   const code = String(crypto.randomInt(0, 1_000_000)).padStart(6, '0');
-  q('INSERT INTO verification_codes (user_id, channel, purpose, code_hash, expires_at, created_at) VALUES (?,?,?,?,?,?)')
-    .run(userId, channel, purpose, codeHash(userId, channel, purpose, code), now + CODE_TTL_MS, now);
+  await run('INSERT INTO verification_codes (user_id, channel, purpose, code_hash, expires_at, created_at) VALUES (?,?,?,?,?,?)',
+    [userId, channel, purpose, codeHash(userId, channel, purpose, code), t + CODE_TTL_MS, t]);
   return { code };
 }
 
 /** Check a code. Returns null on success, or an error string. */
-export function checkCode(userId, channel, purpose, code, { consume = true } = {}) {
-  const row = q(
+export async function checkCode(userId, channel, purpose, code, { consume = true } = {}) {
+  const row = await one(
     'SELECT * FROM verification_codes WHERE user_id=? AND channel=? AND purpose=? AND consumed=0 ORDER BY id DESC LIMIT 1',
-  ).get(userId, channel, purpose);
+    [userId, channel, purpose],
+  );
   const label = channel === 'email' ? 'email' : 'SMS';
   if (!row || row.expires_at < Date.now()) return `Your ${label} code has expired — request a new one`;
   if (row.attempts >= MAX_ATTEMPTS) return `Too many wrong ${label} codes — request a new one`;
   const ok = typeof code === 'string' && /^\d{6}$/.test(code.trim())
     && crypto.timingSafeEqual(Buffer.from(row.code_hash), Buffer.from(codeHash(userId, channel, purpose, code.trim())));
   if (!ok) {
-    q('UPDATE verification_codes SET attempts = attempts + 1 WHERE id=?').run(row.id);
+    await run('UPDATE verification_codes SET attempts = attempts + 1 WHERE id=?', [row.id]);
     return `Wrong ${label} code`;
   }
-  if (consume) q('UPDATE verification_codes SET consumed=1 WHERE id=?').run(row.id);
+  if (consume) await run('UPDATE verification_codes SET consumed=1 WHERE id=?', [row.id]);
   return null;
 }
 
@@ -92,25 +94,25 @@ export function checkCode(userId, channel, purpose, code, { consume = true } = {
 
 export const SESSION_COOKIE = 'll_session';
 
-export function createSession(userId, req) {
+export async function createSession(userId, req) {
   const token = crypto.randomBytes(32).toString('base64url');
-  const now = Date.now();
-  q('INSERT INTO sessions (token_hash, user_id, created_at, expires_at, ip, user_agent) VALUES (?,?,?,?,?,?)').run(
-    sha256(token), userId, now, now + config.sessionDays * 86_400_000,
+  const t = Date.now();
+  await run('INSERT INTO sessions (token_hash, user_id, created_at, expires_at, ip, user_agent) VALUES (?,?,?,?,?,?)', [
+    sha256(token), userId, t, t + config.sessionDays * 86_400_000,
     clientIp(req), String(req.headers['user-agent'] || '').slice(0, 200),
-  );
-  q("UPDATE users SET last_login_at = datetime('now') WHERE id=?").run(userId);
+  ]);
+  await run('UPDATE users SET last_login_at = ? WHERE id=?', [now(), userId]);
   return token;
 }
 
-export function sessionUserId(token) {
+export async function sessionUserId(token) {
   if (!token) return null;
-  const row = q('SELECT user_id, expires_at FROM sessions WHERE token_hash=?').get(sha256(token));
+  const row = await one('SELECT user_id, expires_at FROM sessions WHERE token_hash=?', [sha256(token)]);
   return row && row.expires_at > Date.now() ? row.user_id : null;
 }
 
-export function destroySession(token) {
-  if (token) q('DELETE FROM sessions WHERE token_hash=?').run(sha256(token));
+export async function destroySession(token) {
+  if (token) await run('DELETE FROM sessions WHERE token_hash=?', [sha256(token)]);
 }
 
 export function sessionCookie(token, maxAgeSec) {

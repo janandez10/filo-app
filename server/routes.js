@@ -1,5 +1,5 @@
 import { config } from './config.js';
-import { db, q, tx, getUser, publicUser } from './db.js';
+import { one, all, run, tx, now, getUser, publicUser } from './db.js';
 import { HttpError, Router } from './http.js';
 import {
   hashPassword, verifyPassword, signToken, readToken, issueCode, checkCode,
@@ -24,19 +24,19 @@ function limit(key, n, windowMs) {
   if (retry) throw new HttpError(429, `Too many attempts. Try again in ${retry}s.`, { retryIn: retry });
 }
 
-function requireUser(ctx) {
+async function requireUser(ctx) {
   if (!ctx.userId) throw new HttpError(401, 'Please log in');
-  const u = getUser(ctx.userId);
+  const u = await getUser(ctx.userId);
   if (!u) throw new HttpError(401, 'Please log in');
   return u;
 }
 
 /** Issue + deliver a code. Returns the code only when dev exposure is enabled. */
 async function deliverCode(user, channel, purpose) {
-  const r = issueCode(user.id, channel, purpose);
+  const r = await issueCode(user.id, channel, purpose);
   if (r.error) return { error: r.error, retryIn: r.retryIn };
   if (channel === 'email') {
-    await sendMail({ to: user.email, ...codeEmail({ username: user.username, code: r.code, purpose }) });
+    await sendMail({ to: user.email, ...codeEmail({ username: user.full_name || user.username, code: r.code, purpose }) });
   } else {
     await sendSms(user.phone, `Ludo League code: ${r.code}. Expires in 10 min. Never share this code.`);
   }
@@ -55,10 +55,10 @@ function pendingPayload(user, extra = {}) {
   };
 }
 
-function pendingUser(token) {
+async function pendingUser(token) {
   const data = readToken(token);
   if (!data || data.p !== 'verify') throw new HttpError(400, 'Verification session expired — please log in again');
-  const u = getUser(data.uid);
+  const u = await getUser(data.uid);
   if (!u) throw new HttpError(400, 'Account not found');
   return u;
 }
@@ -98,51 +98,75 @@ router.add('GET', '/api/config', () => ({
 
 router.add('POST', '/api/auth/password-check', ({ body }) => ({ problems: passwordProblems(body.password, body.username) }));
 
+const NAME_RE = /^[\p{L}][\p{L}' .-]{1,58}[\p{L}.]$/u;
+
+function validateFullName(n) {
+  if (!NAME_RE.test(n) || n.split(/\s+/).filter(Boolean).length < 2) return 'Enter your first and last name';
+  return null;
+}
+
+/** A unique handle shown in lists, derived from the full name (e.g. "Jane Nandez" → "JaneN482"). */
+async function makeUsername(fullName) {
+  const parts = fullName.normalize('NFKD').replace(/[^\p{L}\s]/gu, '').replace(/[^A-Za-z\s]/g, '').split(/\s+/).filter(Boolean);
+  let base = `${parts[0] || 'Player'}${(parts[1] || '').slice(0, 1)}`.slice(0, 14);
+  if (base.length < 3) base = `Player${base}`;
+  base = base[0].toUpperCase() + base.slice(1);
+  for (let i = 0; i < 25; i++) {
+    const name = i === 0 && base.length >= 3 ? base : `${base}${Math.floor(100 + Math.random() * 9900)}`;
+    if (!(await one('SELECT 1 FROM users WHERE lower(username)=lower(?)', [name]))) return name;
+  }
+  return `${base}${Date.now() % 1e6}`;
+}
+
 router.add('POST', '/api/auth/register', async (ctx) => {
   limit(`reg:${ctx.ip}`, 10, 3_600_000);
   const { body } = ctx;
-  const username = String(body.username || '').trim();
+  const fullName = String(body.fullName || '').trim().replace(/\s+/g, ' ');
   const email = normalizeEmail(body.email);
   const phone = parseUgPhone(String(body.phone || ''));
 
   const fields = {};
-  const uErr = validateUsername(username); if (uErr) fields.username = uErr;
-  const pErr = validatePassword(body.password, username); if (pErr) fields.password = pErr;
+  const nErr = validateFullName(fullName); if (nErr) fields.fullName = nErr;
+  const pErr = validatePassword(body.password, fullName.split(' ')[0]); if (pErr) fields.password = pErr;
   if (body.confirmPassword !== undefined && body.confirmPassword !== body.password) fields.confirmPassword = 'Passwords do not match';
   if (phone.error) fields.phone = phone.error;
   const eErr = await validateEmail(email, { mxCheck: config.emailMxCheck }); if (eErr) fields.email = eErr;
   if (Object.keys(fields).length) throw new HttpError(400, Object.values(fields)[0], { fields });
 
   // Free up identifiers held by stale, never-verified sign-ups (older than 30 min).
-  q(`DELETE FROM users WHERE (email_verified=0 OR phone_verified=0)
-       AND created_at < datetime('now','-30 minutes')
-       AND (username=? COLLATE NOCASE OR email=? COLLATE NOCASE OR phone=?)`).run(username, email, phone.e164);
+  await run(`DELETE FROM users WHERE (email_verified=0 OR phone_verified=0) AND created_at < ?
+               AND (lower(email)=? OR phone=?)`, [now(-30 * 60_000), email, phone.e164]);
 
-  const clash = q('SELECT username, email, phone FROM users WHERE username=? COLLATE NOCASE OR email=? COLLATE NOCASE OR phone=?')
-    .all(username, email, phone.e164);
+  const clash = await all('SELECT email, phone FROM users WHERE lower(email)=? OR phone=?', [email, phone.e164]);
   for (const c of clash) {
-    if (c.username.toLowerCase() === username.toLowerCase()) fields.username = 'That username is taken';
     if (c.email.toLowerCase() === email) fields.email = 'An account with this email already exists';
     if (c.phone === phone.e164) fields.phone = 'An account with this phone number already exists';
   }
   if (Object.keys(fields).length) throw new HttpError(409, Object.values(fields)[0], { fields });
 
   const hash = await hashPassword(body.password);
-  const { lastInsertRowid } = q('INSERT INTO users (username, email, phone, network, password_hash) VALUES (?,?,?,?,?)')
-    .run(username, email, phone.e164, phone.network, hash);
-  const user = getUser(Number(lastInsertRowid));
+  const username = await makeUsername(fullName);
+  let row;
+  try {
+    row = await one(`INSERT INTO users (username, full_name, email, phone, network, password_hash, created_at)
+                     VALUES (?,?,?,?,?,?,?) RETURNING id`, [username, fullName, email, phone.e164, phone.network, hash, now()]);
+  } catch (e) {
+    if (/unique|duplicate/i.test(e.message)) throw new HttpError(409, 'An account with these details already exists — try logging in');
+    throw e;
+  }
+  const user = await getUser(row.id);
   try {
     const sent = await sendVerificationCodes(user);
     return pendingPayload(user, sent);
   } catch (e) {
-    q('DELETE FROM users WHERE id=?').run(user.id);
+    await run('DELETE FROM users WHERE id=?', [user.id]);
     throw e;
   }
 });
 
 router.add('POST', '/api/auth/resend', async (ctx) => {
   limit(`resend:${ctx.ip}`, 12, 3_600_000);
-  const user = pendingUser(ctx.body.pendingToken);
+  const user = await pendingUser(ctx.body.pendingToken);
   const channel = ctx.body.channel === 'phone' ? 'phone' : 'email';
   if (channel === 'email' ? user.email_verified : user.phone_verified) return { ok: true, alreadyVerified: true };
   const r = await deliverCode(user, channel, 'verify');
@@ -152,44 +176,41 @@ router.add('POST', '/api/auth/resend', async (ctx) => {
 
 router.add('POST', '/api/auth/verify', async (ctx) => {
   limit(`verify:${ctx.ip}`, 30, 900_000);
-  const user = pendingUser(ctx.body.pendingToken);
+  const user = await pendingUser(ctx.body.pendingToken);
   const fields = {};
   if (!user.email_verified) {
-    const e = checkCode(user.id, 'email', 'verify', String(ctx.body.emailCode || ''), { consume: false });
+    const e = await checkCode(user.id, 'email', 'verify', String(ctx.body.emailCode || ''), { consume: false });
     if (e) fields.emailCode = e;
   }
   if (!user.phone_verified) {
-    const e = checkCode(user.id, 'phone', 'verify', String(ctx.body.phoneCode || ''), { consume: false });
+    const e = await checkCode(user.id, 'phone', 'verify', String(ctx.body.phoneCode || ''), { consume: false });
     if (e) fields.phoneCode = e;
   }
   if (Object.keys(fields).length) throw new HttpError(400, Object.values(fields)[0], { fields });
 
-  tx(() => {
-    q('UPDATE verification_codes SET consumed=1 WHERE user_id=? AND purpose=?').run(user.id, 'verify');
-    q('UPDATE users SET email_verified=1, phone_verified=1 WHERE id=?').run(user.id);
-    const first = !q("SELECT 1 FROM transactions WHERE user_id=? AND type='welcome_bonus'").get(user.id);
+  await tx(async (c) => {
+    await c.run('UPDATE verification_codes SET consumed=1 WHERE user_id=? AND purpose=?', [user.id, 'verify']);
+    await c.run('UPDATE users SET email_verified=1, phone_verified=1 WHERE id=?', [user.id]);
+    const first = !(await c.one("SELECT 1 FROM transactions WHERE user_id=? AND type='welcome_bonus'", [user.id]));
     if (first && config.game.welcomeCoins > 0) {
-      q('UPDATE users SET coins = coins + ? WHERE id=?').run(config.game.welcomeCoins, user.id);
-      q("INSERT INTO transactions (user_id, type, amount, note) VALUES (?, 'welcome_bonus', ?, 'Welcome to Ludo League')")
-        .run(user.id, config.game.welcomeCoins);
+      await c.run('UPDATE users SET coins = coins + ? WHERE id=?', [config.game.welcomeCoins, user.id]);
+      await c.run("INSERT INTO transactions (user_id, type, amount, note, created_at) VALUES (?, 'welcome_bonus', ?, 'Welcome to Ludo League', ?)",
+        [user.id, config.game.welcomeCoins, now()]);
     }
   });
-  const token = createSession(user.id, ctx.req);
+  const token = await createSession(user.id, ctx.req);
   ctx.setCookie(sessionCookie(token, config.sessionDays * 86400));
-  return { user: publicUser(getUser(user.id)) };
+  return { user: publicUser(await getUser(user.id)) };
 });
 
 router.add('POST', '/api/auth/login', async (ctx) => {
-  const username = String(ctx.body.username || '').trim();
   limit(`login:${ctx.ip}`, 20, 900_000);
-  limit(`login-user:${username.toLowerCase()}`, 10, 900_000);
   const phone = parseUgPhone(String(ctx.body.phone || ''));
-  const user = username ? q('SELECT * FROM users WHERE username=? COLLATE NOCASE').get(username) : null;
+  if (!phone.error) limit(`login-phone:${phone.e164}`, 10, 900_000);
+  const user = phone.error ? null : await one('SELECT * FROM users WHERE phone=?', [phone.e164]);
   // Always run the hash to keep timing uniform.
   const pwOk = await verifyPassword(String(ctx.body.password || ''), user?.password_hash || 'scrypt$16384$8$1$AAAA$AAAA');
-  if (!user || !pwOk || phone.error || phone.e164 !== user.phone) {
-    throw new HttpError(401, 'Username, phone number or password is incorrect');
-  }
+  if (!user || !pwOk) throw new HttpError(401, 'Phone number or password is incorrect');
   if (!user.email_verified || !user.phone_verified) {
     let sent = {};
     try { sent = await sendVerificationCodes(user); } catch { /* user can resend */ }
@@ -197,13 +218,13 @@ router.add('POST', '/api/auth/login', async (ctx) => {
       needsVerification: true, ...pendingPayload(user, sent),
     });
   }
-  const token = createSession(user.id, ctx.req);
+  const token = await createSession(user.id, ctx.req);
   ctx.setCookie(sessionCookie(token, config.sessionDays * 86400));
   return { user: publicUser(user) };
 });
 
-router.add('POST', '/api/auth/logout', (ctx) => {
-  destroySession(ctx.cookies[SESSION_COOKIE]);
+router.add('POST', '/api/auth/logout', async (ctx) => {
+  await destroySession(ctx.cookies[SESSION_COOKIE]);
   ctx.setCookie(sessionCookie('', 0));
   return { ok: true };
 });
@@ -211,7 +232,7 @@ router.add('POST', '/api/auth/logout', (ctx) => {
 router.add('POST', '/api/auth/forgot', async (ctx) => {
   limit(`forgot:${ctx.ip}`, 8, 3_600_000);
   const email = normalizeEmail(ctx.body.email);
-  const user = email ? q('SELECT * FROM users WHERE email=? COLLATE NOCASE').get(email) : null;
+  const user = email ? await one('SELECT * FROM users WHERE lower(email)=?', [email]) : null;
   let devCode;
   if (user) {
     try {
@@ -231,63 +252,63 @@ router.add('POST', '/api/auth/forgot', async (ctx) => {
 router.add('POST', '/api/auth/reset', async (ctx) => {
   limit(`reset:${ctx.ip}`, 20, 900_000);
   const email = normalizeEmail(ctx.body.email);
-  const user = email ? q('SELECT * FROM users WHERE email=? COLLATE NOCASE').get(email) : null;
+  const user = email ? await one('SELECT * FROM users WHERE lower(email)=?', [email]) : null;
   if (!user) throw new HttpError(400, 'Invalid or expired code', { fields: { code: 'Invalid or expired code' } });
-  const pErr = validatePassword(ctx.body.password, user.username);
+  const pErr = validatePassword(ctx.body.password, (user.full_name || user.username).split(' ')[0]);
   if (pErr) throw new HttpError(400, pErr, { fields: { password: pErr } });
-  const cErr = checkCode(user.id, 'email', 'reset', String(ctx.body.code || ''));
+  const cErr = await checkCode(user.id, 'email', 'reset', String(ctx.body.code || ''));
   if (cErr) throw new HttpError(400, cErr, { fields: { code: cErr } });
   const hash = await hashPassword(ctx.body.password);
-  tx(() => {
+  await tx(async (c) => {
     // A successful reset also proves email ownership.
-    q('UPDATE users SET password_hash=?, email_verified=1 WHERE id=?').run(hash, user.id);
-    q('DELETE FROM sessions WHERE user_id=?').run(user.id);
+    await c.run('UPDATE users SET password_hash=?, email_verified=1 WHERE id=?', [hash, user.id]);
+    await c.run('DELETE FROM sessions WHERE user_id=?', [user.id]);
   });
   return { ok: true };
 });
 
-router.add('GET', '/api/me', (ctx) => ({ user: publicUser(requireUser(ctx)) }));
+router.add('GET', '/api/me', async (ctx) => ({ user: publicUser(await requireUser(ctx)) }));
 
 /* ------------------------------------------------------------------ */
 /* Coins                                                               */
 /* ------------------------------------------------------------------ */
 
-router.add('POST', '/api/coins/daily', (ctx) => {
-  const u = requireUser(ctx);
+router.add('POST', '/api/coins/daily', async (ctx) => {
+  const u = await requireUser(ctx);
   if (u.last_daily_claim && Date.now() - Date.parse(`${u.last_daily_claim}Z`) < 86_400_000) {
     const next = Date.parse(`${u.last_daily_claim}Z`) + 86_400_000;
     throw new HttpError(429, 'Daily coins already claimed', { nextClaimAt: next });
   }
-  tx(() => {
-    q("UPDATE users SET coins = coins + ?, last_daily_claim = datetime('now') WHERE id=?").run(config.game.dailyCoins, u.id);
-    q("INSERT INTO transactions (user_id, type, amount, note) VALUES (?, 'daily_bonus', ?, 'Daily free coins')").run(u.id, config.game.dailyCoins);
+  await tx(async (c) => {
+    await c.run('UPDATE users SET coins = coins + ?, last_daily_claim = ? WHERE id=?', [config.game.dailyCoins, now(), u.id]);
+    await c.run("INSERT INTO transactions (user_id, type, amount, note, created_at) VALUES (?, 'daily_bonus', ?, 'Daily free coins', ?)", [u.id, config.game.dailyCoins, now()]);
   });
   lobby.refreshUser(u.id);
-  return { user: publicUser(getUser(u.id)), amount: config.game.dailyCoins };
+  return { user: publicUser(await getUser(u.id)), amount: config.game.dailyCoins };
 });
 
-router.add('POST', '/api/coins/savings', (ctx) => {
-  const u = requireUser(ctx);
+router.add('POST', '/api/coins/savings', async (ctx) => {
+  const u = await requireUser(ctx);
   const amount = Math.floor(Number(ctx.body.amount));
   const dir = ctx.body.direction === 'out' ? 'out' : 'in';
   if (!(amount > 0)) throw new HttpError(400, 'Enter an amount');
   if (lobby.isBusy(u.id)) throw new HttpError(409, 'Finish your current match first');
-  tx(() => {
-    const fresh = getUser(u.id);
-    if (dir === 'in' && fresh.coins < amount) throw new HttpError(400, 'Not enough coins');
-    if (dir === 'out' && fresh.savings < amount) throw new HttpError(400, 'Not enough savings');
+  await tx(async (c) => {
     const delta = dir === 'in' ? amount : -amount;
-    q('UPDATE users SET coins = coins - ?, savings = savings + ? WHERE id=?').run(delta, delta, u.id);
-    q('INSERT INTO transactions (user_id, type, amount, note) VALUES (?,?,?,?)')
-      .run(u.id, dir === 'in' ? 'savings_in' : 'savings_out', amount, dir === 'in' ? 'Moved to savings' : 'Moved from savings');
+    // Conditional update = atomic balance check (no lost updates under concurrency).
+    const r = await c.run('UPDATE users SET coins = coins - ?, savings = savings + ? WHERE id=? AND coins - ? >= 0 AND savings + ? >= 0',
+      [delta, delta, u.id, delta, delta]);
+    if (!r.changes) throw new HttpError(400, dir === 'in' ? 'Not enough coins' : 'Not enough savings');
+    await c.run('INSERT INTO transactions (user_id, type, amount, note, created_at) VALUES (?,?,?,?,?)',
+      [u.id, dir === 'in' ? 'savings_in' : 'savings_out', amount, dir === 'in' ? 'Moved to savings' : 'Moved from savings', now()]);
   });
   lobby.refreshUser(u.id);
-  return { user: publicUser(getUser(u.id)) };
+  return { user: publicUser(await getUser(u.id)) };
 });
 
 /** Deposit / withdrawal requests via MTN MoMo or Airtel Money — processed by an admin. */
-router.add('POST', '/api/coins/request', (ctx) => {
-  const u = requireUser(ctx);
+router.add('POST', '/api/coins/request', async (ctx) => {
+  const u = await requireUser(ctx);
   limit(`coinreq:${u.id}`, 10, 3_600_000);
   const type = ctx.body.type === 'withdraw' ? 'withdraw' : 'deposit';
   const amount = Math.floor(Number(ctx.body.amount));
@@ -296,34 +317,33 @@ router.add('POST', '/api/coins/request', (ctx) => {
   const phone = parseUgPhone(String(ctx.body.phone || u.phone));
   if (phone.error) throw new HttpError(400, phone.error);
   if (type === 'withdraw' && lobby.isBusy(u.id)) throw new HttpError(409, 'Finish your current match first');
-  tx(() => {
+  await tx(async (c) => {
     if (type === 'withdraw') {
-      const fresh = getUser(u.id);
-      if (fresh.coins < amount) throw new HttpError(400, 'Not enough coins');
-      q('UPDATE users SET coins = coins - ? WHERE id=?').run(amount, u.id); // held until processed
+      const r = await c.run('UPDATE users SET coins = coins - ? WHERE id=? AND coins >= ?', [amount, u.id, amount]); // held until processed
+      if (!r.changes) throw new HttpError(400, 'Not enough coins');
     }
-    q("INSERT INTO transactions (user_id, type, amount, network, phone, status, note) VALUES (?,?,?,?,?, 'pending', ?)")
-      .run(u.id, type, amount, phone.network, phone.e164, `${phone.network} ${type} request`);
+    await c.run("INSERT INTO transactions (user_id, type, amount, network, phone, status, note, created_at) VALUES (?,?,?,?,?, 'pending', ?, ?)",
+      [u.id, type, amount, phone.network, phone.e164, `${phone.network} ${type} request`, now()]);
   });
   lobby.refreshUser(u.id);
-  return { user: publicUser(getUser(u.id)), message: `${type === 'withdraw' ? 'Withdrawal' : 'Deposit'} request received. You'll be notified once it is processed.` };
+  return { user: publicUser(await getUser(u.id)), message: `${type === 'withdraw' ? 'Withdrawal' : 'Deposit'} request received. You'll be notified once it is processed.` };
 });
 
-router.add('GET', '/api/coins/transactions', (ctx) => {
-  const u = requireUser(ctx);
-  return { transactions: q('SELECT id, type, amount, network, status, note, created_at FROM transactions WHERE user_id=? ORDER BY id DESC LIMIT 50').all(u.id) };
+router.add('GET', '/api/coins/transactions', async (ctx) => {
+  const u = await requireUser(ctx);
+  return { transactions: await all('SELECT id, type, amount, network, status, note, created_at FROM transactions WHERE user_id=? ORDER BY id DESC LIMIT 50', [u.id]) };
 });
 
 /* ------------------------------------------------------------------ */
 /* Leaderboard                                                         */
 /* ------------------------------------------------------------------ */
 
-router.add('GET', '/api/leaderboard', (ctx) => {
+router.add('GET', '/api/leaderboard', async (ctx) => {
   const season = currentSeason();
-  const rows = q(`SELECT u.id, u.username, COALESCE(sp.points,0) AS points, COALESCE(sp.wins,0) AS wins
+  const rows = await all(`SELECT u.id, u.username, u.full_name AS "fullName", COALESCE(sp.points,0) AS points, COALESCE(sp.wins,0) AS wins
                   FROM users u LEFT JOIN season_points sp ON sp.user_id=u.id AND sp.season=?
                   WHERE u.email_verified=1 AND u.phone_verified=1
-                  ORDER BY points DESC, wins DESC, u.id ASC`).all(season.id);
+                  ORDER BY points DESC, wins DESC, u.id ASC LIMIT 5000`, [season.id]);
   const ranked = rows.map((r, i) => ({ rank: i + 1, ...r }));
   const idx = ctx.userId ? ranked.findIndex((r) => r.id === ctx.userId) : -1;
   return {
@@ -347,56 +367,62 @@ function requireAdmin(ctx) {
   if (key !== config.adminKey) throw new HttpError(401, 'Invalid admin key');
 }
 
-const ADMIN_USER_COLS = 'id, username, email, phone, network, email_verified, phone_verified, coins, savings, points, wins, losses, games, created_at, last_login_at';
+const ADMIN_USER_COLS = 'id, username, full_name, email, phone, network, email_verified, phone_verified, coins, savings, points, wins, losses, games, created_at, last_login_at';
 
-router.add('GET', '/api/admin/overview', (ctx) => {
+router.add('GET', '/api/admin/overview', async (ctx) => {
   requireAdmin(ctx);
-  const one = (sql) => Object.values(db.prepare(sql).get())[0];
+  const n = async (sql) => (await one(sql)).n;
   return {
     stats: {
-      users: one('SELECT COUNT(*) FROM users'),
-      verified: one('SELECT COUNT(*) FROM users WHERE email_verified=1 AND phone_verified=1'),
-      matches: one('SELECT COUNT(*) FROM matches'),
-      coinsInCirculation: one('SELECT COALESCE(SUM(coins+savings),0) FROM users'),
-      pendingRequests: one("SELECT COUNT(*) FROM transactions WHERE status='pending'"),
+      users: await n('SELECT COUNT(*) AS n FROM users'),
+      verified: await n('SELECT COUNT(*) AS n FROM users WHERE email_verified=1 AND phone_verified=1'),
+      matches: await n('SELECT COUNT(*) AS n FROM matches'),
+      coinsInCirculation: await n('SELECT COALESCE(SUM(coins+savings),0) AS n FROM users'),
+      pendingRequests: await n("SELECT COUNT(*) AS n FROM transactions WHERE status='pending'"),
       online: lobby.onlineCount(),
     },
-    users: db.prepare(`SELECT ${ADMIN_USER_COLS} FROM users ORDER BY id DESC LIMIT 500`).all(),
-    transactions: db.prepare(`SELECT t.*, u.username FROM transactions t JOIN users u ON u.id=t.user_id ORDER BY (t.status='pending') DESC, t.id DESC LIMIT 300`).all(),
-    matches: db.prepare('SELECT * FROM matches ORDER BY id DESC LIMIT 200').all(),
+    users: await all(`SELECT ${ADMIN_USER_COLS} FROM users ORDER BY id DESC LIMIT 500`),
+    transactions: await all(`SELECT t.*, u.username FROM transactions t JOIN users u ON u.id=t.user_id
+                             ORDER BY CASE WHEN t.status='pending' THEN 0 ELSE 1 END, t.id DESC LIMIT 300`),
+    matches: await all('SELECT * FROM matches ORDER BY id DESC LIMIT 200'),
   };
 });
 
-router.add('POST', '/api/admin/transactions/:id', (ctx) => {
+router.add('POST', '/api/admin/transactions/:id', async (ctx) => {
   requireAdmin(ctx);
-  const t = q('SELECT * FROM transactions WHERE id=?').get(Number(ctx.params.id));
-  if (!t || t.status !== 'pending') throw new HttpError(404, 'Pending transaction not found');
   const approve = ctx.body.action === 'approve';
-  tx(() => {
-    q("UPDATE transactions SET status=?, processed_at=datetime('now') WHERE id=?").run(approve ? 'completed' : 'rejected', t.id);
-    if (t.type === 'deposit' && approve) q('UPDATE users SET coins = coins + ? WHERE id=?').run(t.amount, t.user_id);
-    if (t.type === 'withdraw' && !approve) q('UPDATE users SET coins = coins + ? WHERE id=?').run(t.amount, t.user_id); // refund hold
+  const t = await tx(async (c) => {
+    const row = await c.one('SELECT * FROM transactions WHERE id=?', [Number(ctx.params.id)]);
+    if (!row || row.status !== 'pending') throw new HttpError(404, 'Pending transaction not found');
+    // Guarded on status so a double click can't credit twice.
+    const r = await c.run("UPDATE transactions SET status=?, processed_at=? WHERE id=? AND status='pending'",
+      [approve ? 'completed' : 'rejected', now(), row.id]);
+    if (!r.changes) throw new HttpError(409, 'Already processed');
+    if (row.type === 'deposit' && approve) await c.run('UPDATE users SET coins = coins + ? WHERE id=?', [row.amount, row.user_id]);
+    if (row.type === 'withdraw' && !approve) await c.run('UPDATE users SET coins = coins + ? WHERE id=?', [row.amount, row.user_id]); // refund hold
+    return row;
   });
   lobby.refreshUser(t.user_id);
   return { ok: true };
 });
 
-router.add('POST', '/api/admin/users/:id/coins', (ctx) => {
+router.add('POST', '/api/admin/users/:id/coins', async (ctx) => {
   requireAdmin(ctx);
   const amount = Math.trunc(Number(ctx.body.amount));
   if (!amount) throw new HttpError(400, 'Amount required');
   const id = Number(ctx.params.id);
-  tx(() => {
-    q('UPDATE users SET coins = MAX(0, coins + ?) WHERE id=?').run(amount, id);
-    q("INSERT INTO transactions (user_id, type, amount, note) VALUES (?, 'admin_adjust', ?, ?)").run(id, amount, String(ctx.body.note || 'Admin adjustment').slice(0, 120));
+  await tx(async (c) => {
+    await c.run('UPDATE users SET coins = CASE WHEN coins + ? < 0 THEN 0 ELSE coins + ? END WHERE id=?', [amount, amount, id]);
+    await c.run("INSERT INTO transactions (user_id, type, amount, note, created_at) VALUES (?, 'admin_adjust', ?, ?, ?)",
+      [id, amount, String(ctx.body.note || 'Admin adjustment').slice(0, 120), now()]);
   });
   lobby.refreshUser(id);
   return { ok: true };
 });
 
-router.add('GET', '/api/admin/users.csv', (ctx) => {
+router.add('GET', '/api/admin/users.csv', async (ctx) => {
   requireAdmin(ctx);
-  const rows = db.prepare(`SELECT ${ADMIN_USER_COLS} FROM users ORDER BY id`).all();
+  const rows = await all(`SELECT ${ADMIN_USER_COLS} FROM users ORDER BY id`);
   const cols = ADMIN_USER_COLS.split(', ');
   const esc = (v) => (v == null ? '' : /[",\n]/.test(String(v)) ? `"${String(v).replace(/"/g, '""')}"` : String(v));
   const csv = [cols.join(','), ...rows.map((r) => cols.map((c) => esc(r[c])).join(','))].join('\n');

@@ -55,8 +55,8 @@ const yesNo = (v) => (v ? '<span class="yes">✔</span>' : '<span class="no">✘
 
 const VIEWS = {
   users: {
-    cols: ['id', 'username', 'email', 'phone', 'network', 'email ✔', 'phone ✔', 'coins', 'savings', 'points', 'W/L', 'joined', 'last login', ''],
-    row: (u) => [u.id, esc(u.username), esc(u.email), esc(u.phone), esc(u.network), yesNo(u.email_verified), yesNo(u.phone_verified),
+    cols: ['id', 'username', 'name', 'email', 'phone', 'network', 'email ✔', 'phone ✔', 'coins', 'savings', 'points', 'W/L', 'joined', 'last login', ''],
+    row: (u) => [u.id, esc(u.username), esc(u.full_name || ''), esc(u.email), esc(u.phone), esc(u.network), yesNo(u.email_verified), yesNo(u.phone_verified),
       u.coins.toLocaleString(), u.savings.toLocaleString(), u.points, `${u.wins}/${u.losses}`, esc(u.created_at), esc(u.last_login_at || '—'),
       `<button data-coins="${u.id}" data-name="${esc(u.username)}">± coins</button>`],
     rows: () => data.users,
