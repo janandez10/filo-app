@@ -141,6 +141,15 @@ export function emailConfigured() {
   return !!process.env.BREVO_API_KEY || !!config.smtp.host;
 }
 
+/** MAIL_FROM may be "you@gmail.com" or "Ludo League <you@gmail.com>". */
+function brevoSender() {
+  const from = (process.env.MAIL_FROM || config.smtp.user || '').trim();
+  const m = /^"?([^"<]*?)"?\s*<([^>]+)>$/.exec(from);
+  const email = (m ? m[2] : from).trim();
+  if (!email.includes('@')) throw new Error('MAIL_FROM must be your verified Brevo sender email');
+  return { name: (m && m[1].trim()) || process.env.MAIL_FROM_NAME || 'Ludo League', email };
+}
+
 async function brevoSend({ to, subject, text, html }) {
   const res = await fetch('https://api.brevo.com/v3/smtp/email', {
     method: 'POST',
@@ -150,10 +159,7 @@ async function brevoSend({ to, subject, text, html }) {
       accept: 'application/json',
     },
     body: JSON.stringify({
-      sender: {
-        name: process.env.MAIL_FROM_NAME || 'Ludo League',
-        email: process.env.MAIL_FROM,
-      },
+      sender: brevoSender(),
       to: [{ email: to }],
       subject,
       textContent: text,

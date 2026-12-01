@@ -25,23 +25,15 @@ services:
       # Your Render address, e.g. https://ludo-league.onrender.com
       - key: PUBLIC_URL
         sync: false
-      # Email codes — Gmail: smtp.gmail.com / 465 / you@gmail.com / 16-character App Password
-      - key: SMTP_HOST
-        sync: false
-      - key: SMTP_PORT
-        value: "465"
-      - key: SMTP_USER
-        sync: false
-      - key: SMTP_PASS
+      # Email codes — Brevo HTTPS API (Render's free plan blocks SMTP ports). MAIL_FROM = your verified Brevo sender.
+      - key: BREVO_API_KEY
         sync: false
       - key: MAIL_FROM
         sync: false
-      # SMS codes — Africa's Talking (MTN & Airtel Uganda)
-      - key: AT_USERNAME
+      # SMS codes — Yoola SMS (MTN & Airtel Uganda)
+      - key: YOOLA_API_KEY
         sync: false
-      - key: AT_API_KEY
-        sync: false
-      - key: AT_SENDER_ID
+      - key: YOOLA_SENDER
         sync: false
       - key: EMAIL_MX_CHECK
         value: "true"

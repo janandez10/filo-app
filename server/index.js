@@ -80,8 +80,8 @@ await initDb();
 server.listen(config.port, config.host, () => {
   console.log(`\n  🎲 ${config.appName} running at ${config.publicUrl}`);
   console.log(`     Database: ${dbKind() === 'postgres' ? 'PostgreSQL (DATABASE_URL)' : config.dbPath}`);
-  console.log(`     Email: ${emailConfigured() ? 'SMTP ' + config.smtp.host : 'not configured (codes printed here)'}`);
-  console.log(`     SMS:   ${smsConfigured() ? "Africa's Talking (" + config.sms.atUsername + ')' : 'not configured (codes printed here)'}`);
+  console.log(`     Email: ${process.env.BREVO_API_KEY ? 'Brevo API' : emailConfigured() ? 'SMTP ' + config.smtp.host : 'not configured (codes printed here)'}`);
+  console.log(`     SMS:   ${smsConfigured() ? 'Yoola SMS' : 'not configured (codes printed here)'}`);
   console.log(`     Admin: ${config.adminKey ? config.publicUrl + '/admin' : 'disabled (set ADMIN_KEY)'}\n`);
 });
 
