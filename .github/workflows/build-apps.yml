@@ -1,11 +1,10 @@
-name: Build apps (Android + Windows)
+name: Build Android APK
 
 on:
   push:
     branches: [main]
     paths:
       - 'android/**'
-      - 'desktop/**'
       - 'public/**'
       - '.github/workflows/build-apps.yml'
   workflow_dispatch:
@@ -76,51 +75,8 @@ jobs:
           git add build.log && git commit -q -m "Failed Android build log (run ${GITHUB_RUN_NUMBER})"
           git push -f "https://x-access-token:${{ github.token }}@github.com/${GITHUB_REPOSITORY}.git" apk-build-log
 
-  windows:
-    runs-on: windows-latest
-    defaults:
-      run:
-        shell: bash
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '20'
-
-      - name: Build Windows installer + portable exe
-        working-directory: desktop
-        env:
-          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
-        run: |
-          set -o pipefail
-          npm pkg set version="$APP_VERSION_NAME"
-          printf '{ "serverUrl": "%s" }\n' "$SERVER_URL" > server.json
-          {
-            npm install --no-audit --no-fund
-            npx electron-builder --win nsis portable --x64 --publish never
-            npx electron-builder --win nsis --ia32 --publish never
-          } 2>&1 | tee "$RUNNER_TEMP/win-build.log"
-          ls -la dist
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: windows
-          path: desktop/dist/*.exe
-
-      - name: Publish build log on failure
-        if: failure()
-        run: |
-          mkdir -p logout && cd logout
-          cp "$RUNNER_TEMP/win-build.log" build.log 2>/dev/null || echo "Windows build failed before electron-builder ran." > build.log
-          git init -q -b win-build-log
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add build.log && git commit -q -m "Failed Windows build log (run ${GITHUB_RUN_NUMBER})"
-          git push -f "https://x-access-token:${{ github.token }}@github.com/${GITHUB_REPOSITORY}.git" win-build-log
-
   release:
-    needs: [android, windows]
+    needs: [android]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4
@@ -145,13 +101,6 @@ jobs:
             ## Ludo League v${{ steps.files.outputs.version }}
 
             **Android (8.0 or newer):** `LudoLeague-v${{ steps.files.outputs.version }}.apk`. Open it on your phone and allow "Install unknown apps" when asked.
-
-            **Windows 10 / 11:**
-            - `LudoLeague-Setup-…-x64.exe`: installer for most PCs (64-bit).
-            - `LudoLeague-Setup-…-ia32.exe`: installer for older 32-bit Windows 10.
-            - `LudoLeague-Portable-…-x64.exe`: runs without installing.
-
-            Windows may show "Windows protected your PC" because the app isn't code-signed yet. Click **More info → Run anyway**.
 
       - name: Publish build summary to the apk-builds branch
         run: |
