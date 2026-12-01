@@ -1,7 +1,3 @@
-/**
- * Minimal, dependency-free SMTP client (implicit TLS on 465, or STARTTLS on 587/25).
- * Works with Gmail (App Password), Zoho, Brevo, Mailgun, SendGrid SMTP, etc.
- */
 import net from 'node:net';
 import tls from 'node:tls';
 import crypto from 'node:crypto';
@@ -94,7 +90,6 @@ function buildMessage({ from, to, subject, text, html }) {
     `--${boundary}--`,
     '',
   ];
-  // base64 bodies never start a line with '.', so no dot-stuffing is needed.
   return `${headers.join('\r\n')}\r\n\r\n${body.join('\r\n')}`;
 }
 
@@ -143,12 +138,45 @@ export async function smtpSend(opts, message) {
 }
 
 export function emailConfigured() {
-  return !!config.smtp.host;
+  return !!process.env.BREVO_API_KEY || !!config.smtp.host;
 }
 
-/** Send an email; logs to console instead when SMTP is not configured. */
+async function brevoSend({ to, subject, text, html }) {
+  const res = await fetch('https://api.brevo.com/v3/smtp/email', {
+    method: 'POST',
+    headers: {
+      'api-key': process.env.BREVO_API_KEY,
+      'content-type': 'application/json',
+      accept: 'application/json',
+    },
+    body: JSON.stringify({
+      sender: {
+        name: process.env.MAIL_FROM_NAME || 'Ludo League',
+        email: process.env.MAIL_FROM,
+      },
+      to: [{ email: to }],
+      subject,
+      textContent: text,
+      htmlContent: html || text,
+    }),
+    signal: AbortSignal.timeout(15_000),
+  });
+  if (!res.ok) {
+    throw new Error(`Brevo ${res.status}: ${await res.text()}`);
+  }
+}
+
 export async function sendMail({ to, subject, text, html }) {
-  if (!emailConfigured()) {
+  if (process.env.BREVO_API_KEY) {
+    try {
+      await brevoSend({ to, subject, text, html });
+    } catch (err) {
+      console.error('[mail] brevo failed:', err.message);
+      throw err;
+    }
+    return { delivered: true };
+  }
+  if (!config.smtp.host) {
     console.log(`[mail:dev] to=${to} subject="${subject}"\n${text}\n`);
     return { delivered: false };
   }
