@@ -1,12 +1,5 @@
-/**
- * SMS delivery for phone verification.
- * Provider: Africa's Talking (supports MTN Uganda and Airtel Uganda).
- * Without credentials, messages are printed to the server console (development).
- */
-import { config } from './config.js';
-
 export function smsConfigured() {
-  return config.sms.provider === 'africastalking' && !!config.sms.atApiKey;
+  return !!process.env.YOOLA_API_KEY;
 }
 
 export async function sendSms(to, message) {
@@ -14,22 +7,22 @@ export async function sendSms(to, message) {
     console.log(`[sms:dev] to=${to}: ${message}`);
     return { delivered: false };
   }
-  const { atUsername, atApiKey, atSenderId } = config.sms;
-  const base = atUsername === 'sandbox'
-    ? 'https://api.sandbox.africastalking.com'
-    : 'https://api.africastalking.com';
-  const form = new URLSearchParams({ username: atUsername, to, message });
-  if (atSenderId) form.set('from', atSenderId);
-  const res = await fetch(`${base}/version1/messaging`, {
+  const body = {
+    api_key: process.env.YOOLA_API_KEY,
+    phone: String(to).replace(/[^\d]/g, ''),
+    message,
+  };
+  if (process.env.YOOLA_SENDER) body.sender = process.env.YOOLA_SENDER;
+  const res = await fetch('https://yoolasms.com/api/v1/send', {
     method: 'POST',
-    headers: { apiKey: atApiKey, Accept: 'application/json', 'Content-Type': 'application/x-www-form-urlencoded' },
-    body: form,
+    headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+    body: JSON.stringify(body),
     signal: AbortSignal.timeout(15_000),
   });
   const data = await res.json().catch(() => ({}));
-  const recipient = data?.SMSMessageData?.Recipients?.[0];
-  if (!res.ok || !recipient || !/success/i.test(recipient.status)) {
-    throw new Error(`SMS failed: ${recipient?.status || data?.SMSMessageData?.Message || res.status}`);
+  if (!res.ok || data.status !== 'success') {
+    console.error('[sms] yoola failed:', res.status, JSON.stringify(data));
+    throw new Error(`SMS failed: ${data.message || data.status || res.status}`);
   }
   return { delivered: true };
-}
+      }
