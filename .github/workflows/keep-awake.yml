@@ -1,0 +1,15 @@
+name: Keep server awake
+
+# Render's free plan sleeps after 15 minutes without visitors. A ping every ~10 minutes keeps
+# Ludo League responsive. (GitHub runs scheduled jobs on a best-effort basis, so it can lag a little.)
+on:
+  schedule:
+    - cron: '*/10 * * * *'
+  workflow_dispatch:
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Ping the server
+        run: curl -fsS --max-time 120 --retry 3 --retry-delay 10 https://ludo-league-p9nf.onrender.com/healthz || true

@@ -55,6 +55,9 @@ public class MainActivity extends Activity {
     private WebViewAssetLoader assetLoader;
     private SharedPreferences prefs;
     private boolean showingLocal = false;
+    /** Free hosts sleep when idle and take up to ~60 s to wake: retry before giving up to offline mode. */
+    private int wakeAttempts = 0;
+    private static final int MAX_WAKE_ATTEMPTS = 18;      // 18 × 5 s ≈ 90 s
 
     @SuppressLint({"SetJavaScriptEnabled", "AddJavascriptInterface"})
     @Override
@@ -167,6 +170,7 @@ public class MainActivity extends Activity {
             loadLocal();
         } else {
             showingLocal = false;
+            wakeAttempts = 0;
             web.loadUrl(server + "/");
         }
     }
@@ -225,8 +229,29 @@ public class MainActivity extends Activity {
     }
 
     private void fallBackOffline() {
+        if (wakeAttempts < MAX_WAKE_ATTEMPTS && !serverUrl().isEmpty()) {
+            wakeAttempts++;
+            showWakingPage(serverUrl() + "/", wakeAttempts);
+            return;
+        }
         Toast.makeText(this, "Can't reach the Ludo League server — offline mode", Toast.LENGTH_LONG).show();
         loadLocal();
+    }
+
+    /** Branded "waking up" screen that re-opens the server every 5 seconds (no network needed to show it). */
+    private void showWakingPage(String target, int attempt) {
+        String html = "<!doctype html><meta name=viewport content='width=device-width,initial-scale=1'>"
+                + "<body style='margin:0;background:#0b0b0d;color:#fff;font-family:sans-serif;display:flex;"
+                + "min-height:100vh;align-items:center;justify-content:center;text-align:center;padding:24px;box-sizing:border-box'>"
+                + "<div><div style='font-size:44px'>🎲</div>"
+                + "<h2 style='margin:12px 0 6px;color:#f5c542'>Waking up the server…</h2>"
+                + "<p style='margin:0;color:#aaa'>The free server sleeps when idle. This takes up to a minute.<br>"
+                + "Attempt " + attempt + " of " + MAX_WAKE_ATTEMPTS + "</p>"
+                + "<div style='margin:22px auto 0;width:34px;height:34px;border:4px solid #333;border-top-color:#e53935;"
+                + "border-radius:50%;animation:s 1s linear infinite'></div></div>"
+                + "<style>@keyframes s{to{transform:rotate(360deg)}}</style>"
+                + "<script>setTimeout(function(){location.replace(" + org.json.JSONObject.quote(target) + ")},5000)</script>";
+        web.loadDataWithBaseURL(null, html, "text/html", "utf-8", null);
     }
 
     private void showServerSettings() {
