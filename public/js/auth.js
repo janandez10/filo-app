@@ -300,6 +300,7 @@ export function verifyScreen(app, ctx) {
   const p = ctx.pending;
   if (!p) return ctx.go('login');
   const dev = p.devCodes || {};
+  // SMS DISABLED: the SMS-code box was  codeBlock('phoneCode', 'SMS code', p.phone, p.phoneVerified)  — add it back to the form below to re-enable.
   const codeBlock = (id, label, target, done) => (done
     ? `<div class="lx-done">✓ ${esc(label)} verified <small>${esc(target)}</small></div>`
     : `<div class="lx-code-label">${esc(label)} <small>sent to ${esc(target)}</small></div>
@@ -309,13 +310,12 @@ export function verifyScreen(app, ctx) {
          <button type="button" class="lx-mini" data-resend="${id === 'emailCode' ? 'email' : 'phone'}">Resend</button>
        </div>${err(id)}</div>`);
   app.innerHTML = shell(`
-    <div class="lx-pill"><b>Verify Your Account</b><small>Enter the codes we sent you · valid 10 minutes</small></div>
-    ${dev.email || dev.phone ? `<div class="dev-note">Dev mode (no email/SMS provider set): email code <b>${esc(dev.email || '—')}</b>, SMS code <b>${esc(dev.phone || '—')}</b></div>` : ''}
+    <div class="lx-pill"><b>Verify Your Account</b><small>Enter the code we emailed you · valid 10 minutes</small></div>
+    ${dev.email ? `<div class="dev-note">Dev mode (no email provider set): email code <b>${esc(dev.email)}</b></div>` : ''}
     ${p.notice ? `<div class="form-ok">${esc(p.notice)}</div>` : ''}
     <form class="lx-form" novalidate>
       <div class="lx-form-error" hidden></div>
       ${codeBlock('emailCode', 'Email code', p.email, p.emailVerified)}
-      ${codeBlock('phoneCode', 'SMS code', p.phone, p.phoneVerified)}
       ${submitBtn('code', 'Verify &amp; Continue')}
     </form>
     <p class="lx-switch"><button type="button" class="lx-link" data-go="login">Back to Login</button></p>`, { small: true, ctx });
@@ -335,7 +335,7 @@ export function verifyScreen(app, ctx) {
     e.preventDefault();
     showErrors(app, null);
     const body = { pendingToken: p.pendingToken, ...Object.fromEntries(new FormData(form)) };
-    for (const k of ['emailCode', 'phoneCode']) {
+    for (const k of ['emailCode' /* SMS DISABLED: , 'phoneCode' */]) {
       if (k in body && !/^\d{6}$/.test(body[k])) return setFieldError(app, k, 'Enter the 6-digit code');
     }
     submitting($('[type=submit]', form), async () => {

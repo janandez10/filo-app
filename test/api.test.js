@@ -52,9 +52,10 @@ const phone = (n) => `07${n}${String(uniq + n).padStart(7, '0').slice(-7)}`;
 async function signUp(fullName, email, ph) {
   const reg = await call('POST', '/api/auth/register', { fullName, email, phone: ph, password: 'Str0ng!Pass' });
   assert.equal(reg.status, 200, JSON.stringify(reg.data) + logs);
-  assert.ok(reg.data.devCodes?.email && reg.data.devCodes?.phone, 'dev codes exposed');
+  assert.ok(reg.data.devCodes?.email, 'email dev code exposed');
+  assert.equal(reg.data.devCodes?.phone, undefined, 'no SMS code while SMS is disabled');
   const v = await call('POST', '/api/auth/verify', {
-    pendingToken: reg.data.pendingToken, emailCode: reg.data.devCodes.email, phoneCode: reg.data.devCodes.phone,
+    pendingToken: reg.data.pendingToken, emailCode: reg.data.devCodes.email,
   });
   assert.equal(v.status, 200, JSON.stringify(v.data));
   assert.equal(v.data.user.fullName, fullName);

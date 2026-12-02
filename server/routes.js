@@ -9,7 +9,8 @@ import {
   validateUsername, validatePassword, validateEmail, normalizeEmail, parseUgPhone, passwordProblems,
 } from './validators.js';
 import { sendMail, codeEmail, emailConfigured } from './mailer.js';
-import { sendSms, smsConfigured } from './sms.js';
+// SMS verification is switched OFF for now (codes go by email only).
+// import { sendSms, smsConfigured } from './sms.js';
 import { currentSeason, SEASON_PRIZES } from './season.js';
 import { lobby } from './game-server.js';
 
@@ -35,12 +36,16 @@ async function requireUser(ctx) {
 async function deliverCode(user, channel, purpose) {
   const r = await issueCode(user.id, channel, purpose);
   if (r.error) return { error: r.error, retryIn: r.retryIn };
+  await sendMail({ to: user.email, ...codeEmail({ username: user.full_name || user.username, code: r.code, purpose }) });
+  /* --- SMS verification (disabled) — restore together with the other "SMS DISABLED" blocks ---
   if (channel === 'email') {
     await sendMail({ to: user.email, ...codeEmail({ username: user.full_name || user.username, code: r.code, purpose }) });
   } else {
     await sendSms(user.phone, `Ludo League code: ${r.code}. Expires in 10 min. Never share this code.`);
   }
   const devVisible = config.devExposeCodes && !(channel === 'email' ? emailConfigured() : smsConfigured());
+  --- */
+  const devVisible = config.devExposeCodes && !emailConfigured();
   return { sent: true, devCode: devVisible ? r.code : undefined };
 }
 
@@ -66,8 +71,9 @@ async function pendingUser(token) {
 async function sendVerificationCodes(user) {
   const devCodes = {};
   const errors = [];
-  for (const ch of ['email', 'phone']) {
-    if (ch === 'email' ? user.email_verified : user.phone_verified) continue;
+  // SMS DISABLED: was  for (const ch of ['email', 'phone']) { ... user.phone_verified ... }
+  for (const ch of ['email']) {
+    if (user.email_verified) continue;
     try {
       const r = await deliverCode(user, ch, 'verify');
       if (r.devCode) devCodes[ch] = r.devCode;
@@ -134,7 +140,7 @@ router.add('POST', '/api/auth/register', async (ctx) => {
   if (Object.keys(fields).length) throw new HttpError(400, Object.values(fields)[0], { fields });
 
   // Free up identifiers held by stale, never-verified sign-ups (older than 30 min).
-  await run(`DELETE FROM users WHERE (email_verified=0 OR phone_verified=0) AND created_at < ?
+  await run(`DELETE FROM users WHERE email_verified=0 AND created_at < ?
                AND (lower(email)=? OR phone=?)`, [now(-30 * 60_000), email, phone.e164]);
 
   const clash = await all('SELECT email, phone FROM users WHERE lower(email)=? OR phone=?', [email, phone.e164]);
@@ -167,8 +173,9 @@ router.add('POST', '/api/auth/register', async (ctx) => {
 router.add('POST', '/api/auth/resend', async (ctx) => {
   limit(`resend:${ctx.ip}`, 12, 3_600_000);
   const user = await pendingUser(ctx.body.pendingToken);
-  const channel = ctx.body.channel === 'phone' ? 'phone' : 'email';
-  if (channel === 'email' ? user.email_verified : user.phone_verified) return { ok: true, alreadyVerified: true };
+  // SMS DISABLED: was  const channel = ctx.body.channel === 'phone' ? 'phone' : 'email';
+  const channel = 'email';
+  if (user.email_verified) return { ok: true, alreadyVerified: true };
   const r = await deliverCode(user, channel, 'verify');
   if (r.error) throw new HttpError(429, r.error, { retryIn: r.retryIn });
   return { ok: true, devCode: r.devCode };
@@ -182,14 +189,18 @@ router.add('POST', '/api/auth/verify', async (ctx) => {
     const e = await checkCode(user.id, 'email', 'verify', String(ctx.body.emailCode || ''), { consume: false });
     if (e) fields.emailCode = e;
   }
+  /* SMS DISABLED — phone code check
   if (!user.phone_verified) {
     const e = await checkCode(user.id, 'phone', 'verify', String(ctx.body.phoneCode || ''), { consume: false });
     if (e) fields.phoneCode = e;
   }
+  */
   if (Object.keys(fields).length) throw new HttpError(400, Object.values(fields)[0], { fields });
 
   await tx(async (c) => {
     await c.run('UPDATE verification_codes SET consumed=1 WHERE user_id=? AND purpose=?', [user.id, 'verify']);
+    // SMS DISABLED: the phone number is saved and used to log in, but is not SMS-verified.
+    // phone_verified is set so login and the leaderboard keep working; remove this when SMS is switched back on.
     await c.run('UPDATE users SET email_verified=1, phone_verified=1 WHERE id=?', [user.id]);
     const first = !(await c.one("SELECT 1 FROM transactions WHERE user_id=? AND type='welcome_bonus'", [user.id]));
     if (first && config.game.welcomeCoins > 0) {
@@ -211,10 +222,10 @@ router.add('POST', '/api/auth/login', async (ctx) => {
   // Always run the hash to keep timing uniform.
   const pwOk = await verifyPassword(String(ctx.body.password || ''), user?.password_hash || 'scrypt$16384$8$1$AAAA$AAAA');
   if (!user || !pwOk) throw new HttpError(401, 'Phone number or password is incorrect');
-  if (!user.email_verified || !user.phone_verified) {
+  if (!user.email_verified /* SMS DISABLED: || !user.phone_verified */) {
     let sent = {};
     try { sent = await sendVerificationCodes(user); } catch { /* user can resend */ }
-    throw new HttpError(403, 'Please verify your email and phone number to continue', {
+    throw new HttpError(403, 'Please verify your email to continue', {
       needsVerification: true, ...pendingPayload(user, sent),
     });
   }
@@ -342,7 +353,7 @@ router.add('GET', '/api/leaderboard', async (ctx) => {
   const season = currentSeason();
   const rows = await all(`SELECT u.id, u.username, u.full_name AS "fullName", COALESCE(sp.points,0) AS points, COALESCE(sp.wins,0) AS wins
                   FROM users u LEFT JOIN season_points sp ON sp.user_id=u.id AND sp.season=?
-                  WHERE u.email_verified=1 AND u.phone_verified=1
+                  WHERE u.email_verified=1
                   ORDER BY points DESC, wins DESC, u.id ASC LIMIT 5000`, [season.id]);
   const ranked = rows.map((r, i) => ({ rank: i + 1, ...r }));
   const idx = ctx.userId ? ranked.findIndex((r) => r.id === ctx.userId) : -1;
@@ -375,7 +386,7 @@ router.add('GET', '/api/admin/overview', async (ctx) => {
   return {
     stats: {
       users: await n('SELECT COUNT(*) AS n FROM users'),
-      verified: await n('SELECT COUNT(*) AS n FROM users WHERE email_verified=1 AND phone_verified=1'),
+      verified: await n('SELECT COUNT(*) AS n FROM users WHERE email_verified=1'),
       matches: await n('SELECT COUNT(*) AS n FROM matches'),
       coinsInCirculation: await n('SELECT COALESCE(SUM(coins+savings),0) AS n FROM users'),
       pendingRequests: await n("SELECT COUNT(*) AS n FROM transactions WHERE status='pending'"),
