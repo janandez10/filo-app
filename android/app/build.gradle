@@ -4,7 +4,7 @@ plugins {
 
 // Server the app connects to. Override with:  SERVER_URL=https://your-server ./gradlew assembleRelease
 // (users can also change it inside the app from the offline screen → "Server settings").
-def serverUrl = (System.getenv('SERVER_URL') ?: findProperty('SERVER_URL') ?: '').toString().trim()
+def serverUrl = (System.getenv('SERVER_URL') ?: findProperty('SERVER_URL') ?: 'https://ludo-league-p9nf.onrender.com').toString().trim()
 def runNumber = (System.getenv('GITHUB_RUN_NUMBER') ?: '1').toInteger()
 // Version: CI passes APP_VERSION_CODE / APP_VERSION_NAME; codes only ever increase so phones accept updates.
 def appVersionCode = (System.getenv('APP_VERSION_CODE') ?: "${100 + runNumber}").toInteger()
