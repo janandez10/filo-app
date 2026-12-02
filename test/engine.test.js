@@ -103,3 +103,17 @@ test('AI games always finish', () => {
     assert.equal(s.phase, 'over', `game ${g} did not finish`);
   }
 });
+
+test('sixes that are not consecutive do not lose the turn', () => {
+  const s = two();
+  s.tokens.red[0] = 0;
+  applyRoll(s, 6); applyMove(s, 0);           // 6 (streak 1) → roll again
+  applyRoll(s, 6); applyMove(s, 0);           // 6 (streak 2) → roll again
+  applyRoll(s, 3);                            // not a six: streak resets
+  assert.equal(s.sixes, 0);
+  applyMove(s, 0);                            // turn passes normally
+  assert.equal(currentPlayer(s).color, 'yellow');
+  // Same player later in the game can roll sixes again without penalty.
+  s.turn = 0; s.phase = 'roll'; s.dice = null;
+  for (let i = 0; i < 2; i++) { const ev = applyRoll(s, 6); assert.ok(!ev.some((e) => e.type === 'threeSixes')); applyMove(s, 0); }
+});

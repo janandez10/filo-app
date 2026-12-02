@@ -147,7 +147,9 @@ export function applyRoll(state, value) {
   state.dice = value;
   events.push({ type: 'roll', color, value });
 
+  // Only three sixes IN A ROW lose the turn; any other number resets the streak.
   if (value === 6) state.sixes++;
+  else state.sixes = 0;
   if (state.sixes >= 3) {
     events.push({ type: 'threeSixes', color });
     advanceTurn(state, events);
