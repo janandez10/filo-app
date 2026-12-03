@@ -56,6 +56,8 @@ export const config = {
     houseFeePercent: int(env.HOUSE_FEE_PERCENT, 10),
     // Mobile Money provider fee on deposits. It is added on top, so the player's balance gets the full amount they chose.
     depositFeePercent: Math.max(0, Number(env.DEPOSIT_FEE_PERCENT) || 0),
+    // Mobile Money fee on withdrawals. It is deducted from what the player receives (their balance drops by the full amount).
+    withdrawFeePercent: Math.max(0, Number(env.WITHDRAW_FEE_PERCENT) || 0),
     stakes: [200, 500, 1000, 2000],
     turnMs: 20_000,
   },

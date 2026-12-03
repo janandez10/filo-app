@@ -178,4 +178,5 @@ test('deposit fee is added on top of the amount', async () => {
   // Default fee is 0 → pay == amount; checked via the config endpoint.
   const cfg = await call('GET', '/api/config');
   assert.equal(cfg.data.depositFeePercent, 0);
+  assert.equal(cfg.data.withdrawFeePercent, 0);
 });

@@ -523,6 +523,13 @@ const MODALS = {
     const showFee = () => {
       const box = el.querySelector('[data-fee]');
       const amt = Math.floor(Number(el.querySelector('[data-req] [name=amount]').value));
+      const wPct = ctx.config.withdrawFeePercent || 0;
+      if (type === 'withdraw' && wPct && amt >= 1000) {
+        const wf = Math.ceil((amt * wPct) / 100);
+        box.hidden = false;
+        box.innerHTML = `Balance drops by <b class="gold">${fmt(amt)}</b> · you receive <b class="gold">${fmt(amt - wf)}</b> UGX (after a ${fmt(wf)} Mobile Money fee)`;
+        return;
+      }
       if (type !== 'deposit' || !feePct || !(amt >= 500)) { box.hidden = true; return; }
       const fee = Math.ceil((amt * feePct) / 100);
       box.hidden = false;

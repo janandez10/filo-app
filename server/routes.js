@@ -102,6 +102,7 @@ router.add('GET', '/api/config', () => ({
   devMode: config.devExposeCodes,
   freeCoins: config.game.dailyCoins > 0,
   depositFeePercent: config.game.depositFeePercent,
+  withdrawFeePercent: config.game.withdrawFeePercent,
 }));
 
 router.add('POST', '/api/auth/password-check', ({ body }) => ({ problems: passwordProblems(body.password, body.username) }));
@@ -334,6 +335,8 @@ router.add('POST', '/api/coins/request', async (ctx) => {
   // Deposits: the provider's fee is added on top, so the balance gets the full amount chosen.
   const fee = type === 'deposit' ? Math.ceil((amount * config.game.depositFeePercent) / 100) : 0;
   const pay = amount + fee;
+  const wFee = type === 'withdraw' ? Math.ceil((amount * config.game.withdrawFeePercent) / 100) : 0;
+  const receive = amount - wFee;
   await tx(async (c) => {
     if (type === 'withdraw') {
       const r = await c.run('UPDATE users SET coins = coins - ? WHERE id=? AND coins >= ?', [amount, u.id, amount]); // held until processed
@@ -341,11 +344,15 @@ router.add('POST', '/api/coins/request', async (ctx) => {
     }
     await c.run("INSERT INTO transactions (user_id, type, amount, network, phone, status, note, created_at) VALUES (?,?,?,?,?, 'pending', ?, ?)",
       [u.id, type, amount, phone.network, phone.e164,
-        fee ? `${phone.network} deposit · pay ${pay.toLocaleString()} UGX (includes ${fee.toLocaleString()} fee) → credits ${amount.toLocaleString()}` : `${phone.network} ${type} request`, now()]);
+        fee ? `${phone.network} deposit · pay ${pay.toLocaleString()} UGX (includes ${fee.toLocaleString()} fee) → credits ${amount.toLocaleString()}`
+          : wFee ? `${phone.network} withdrawal · send ${receive.toLocaleString()} UGX (${wFee.toLocaleString()} fee deducted from ${amount.toLocaleString()})`
+          : `${phone.network} ${type} request`, now()]);
   });
   lobby.refreshUser(u.id);
   return { user: publicUser(await getUser(u.id)), message: type === 'deposit' && fee
       ? `Deposit request received. Send ${pay.toLocaleString()} UGX (includes a ${fee.toLocaleString()} fee) — you'll get ${amount.toLocaleString()} coins once it is confirmed.`
+      : type === 'withdraw' && wFee
+        ? `Withdrawal request received. ${amount.toLocaleString()} coins are held; you'll receive ${receive.toLocaleString()} UGX (${wFee.toLocaleString()} fee) once it is paid out.`
       : `${type === 'withdraw' ? 'Withdrawal' : 'Deposit'} request received. You'll be notified once it is processed.` };
 });
 
