@@ -34,8 +34,8 @@ const LOGO = (small) => `
         <path d="M6 70 0 18l34 26L62 0l28 44 34-26-6 52z" fill="url(#lxGold)" stroke="#8a5a06" stroke-width="3" stroke-linejoin="round"/>
         <rect x="4" y="68" width="116" height="16" rx="5" fill="url(#lxGold)" stroke="#8a5a06" stroke-width="3"/>
         <circle cx="0" cy="18" r="6" fill="url(#lxGold)" stroke="#8a5a06" stroke-width="2"/><circle cx="62" cy="1" r="7" fill="url(#lxGold)" stroke="#8a5a06" stroke-width="2"/><circle cx="124" cy="18" r="6" fill="url(#lxGold)" stroke="#8a5a06" stroke-width="2"/>
-        <path d="M62 34l9 13-9 13-9-13z" fill="#e3262f" stroke="#7d0d12" stroke-width="2"/>
-        <circle cx="32" cy="76" r="3.5" fill="#e3262f"/><circle cx="92" cy="76" r="3.5" fill="#1e88e5"/>
+        <path d="M62 34l9 13-9 13-9-13z" fill="#2f6df6" stroke="#0b2a7a" stroke-width="2"/>
+        <circle cx="32" cy="76" r="3.5" fill="#2f6df6"/><circle cx="92" cy="76" r="3.5" fill="#1e88e5"/>
       </g>
       <!-- die -->
       <g transform="translate(330 30) rotate(18)">
@@ -49,7 +49,7 @@ const LOGO = (small) => `
           <text x="70" y="196">L</text><text x="160" y="196">u</text><text x="252" y="196">d</text><text x="340" y="196">o</text>
         </g>
         <g stroke="#fff" stroke-width="9" stroke-linejoin="round" paint-order="stroke">
-          <text x="70" y="192" fill="#e3262f">L</text><text x="160" y="192" fill="#fbc02d">u</text><text x="252" y="192" fill="#2fb24a">d</text><text x="340" y="192" fill="#1e88e5">o</text>
+          <text x="70" y="192" fill="#2f7bff">L</text><text x="160" y="192" fill="#f7c531">u</text><text x="252" y="192" fill="#e8eefc">d</text><text x="340" y="192" fill="#1a56d6">o</text>
         </g>
         <g fill="url(#lxShine)"><text x="70" y="192">L</text><text x="160" y="192">u</text><text x="252" y="192">d</text><text x="340" y="192">o</text></g>
       </g>

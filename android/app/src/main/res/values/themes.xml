@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="ll_bg">#121212</color>
-    <color name="ic_launcher_background">#121212</color>
+    <color name="ll_bg">#0a0b0f</color>
+    <color name="ic_launcher_background">#0a0b0f</color>
 
     <style name="Theme.LudoLeague" parent="@android:style/Theme.Material.NoActionBar">
         <item name="android:windowBackground">@color/ll_bg</item>

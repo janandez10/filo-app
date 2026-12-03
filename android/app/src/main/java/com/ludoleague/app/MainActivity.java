@@ -22,7 +22,11 @@ import android.webkit.WebResourceRequest;
 import android.webkit.WebResourceResponse;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
+import android.webkit.ValueCallback;
 import android.webkit.WebViewClient;
+import android.provider.MediaStore;
+import androidx.core.content.FileProvider;
+import java.io.File;
 import android.widget.FrameLayout;
 import android.widget.Toast;
 
@@ -41,6 +45,42 @@ import java.util.Map;
  * bundled inside the APK, which runs offline games vs the computer.
  */
 public class MainActivity extends Activity {
+    private static final int REQ_FILE = 4711;
+    private ValueCallback<Uri[]> filePathCallback;
+    private Uri cameraUri;
+
+    private Intent cameraIntent() {
+        try {
+            File dir = new File(getCacheDir(), "photos");
+            if (!dir.exists() && !dir.mkdirs()) return null;
+            File f = File.createTempFile("camera_", ".jpg", dir);
+            cameraUri = FileProvider.getUriForFile(this, getPackageName() + ".files", f);
+            Intent i = new Intent(MediaStore.ACTION_IMAGE_CAPTURE);
+            i.putExtra(MediaStore.EXTRA_OUTPUT, cameraUri);
+            i.addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION | Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            return i;
+        } catch (Exception e) {
+            cameraUri = null;
+            return null;
+        }
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        if (requestCode == REQ_FILE) {
+            Uri[] result = null;
+            if (resultCode == RESULT_OK) {
+                if (data != null && data.getData() != null) result = new Uri[] { data.getData() };
+                else if (cameraUri != null) result = new Uri[] { cameraUri };
+            }
+            if (filePathCallback != null) filePathCallback.onReceiveValue(result);
+            filePathCallback = null;
+            cameraUri = null;
+            return;
+        }
+        super.onActivityResult(requestCode, resultCode, data);
+    }
+
 
     private static final String ASSET_HOST = "appassets.androidplatform.net";
     private static final String LOCAL_URL = "https://" + ASSET_HOST + "/index.html";
@@ -96,7 +136,30 @@ public class MainActivity extends Activity {
                 .build();
 
         web.addJavascriptInterface(new Bridge(), "LudoApp");
-        web.setWebChromeClient(new WebChromeClient());
+        web.setWebChromeClient(new WebChromeClient() {
+            // Profile photo: gallery picker, or the camera when the page asks for capture.
+            @Override
+            public boolean onShowFileChooser(WebView view, ValueCallback<Uri[]> callback, FileChooserParams params) {
+                if (filePathCallback != null) filePathCallback.onReceiveValue(null);
+                filePathCallback = callback;
+                cameraUri = null;
+                Intent intent = null;
+                if (params != null && params.isCaptureEnabled()) intent = cameraIntent();
+                if (intent == null) {
+                    intent = new Intent(Intent.ACTION_GET_CONTENT);
+                    intent.addCategory(Intent.CATEGORY_OPENABLE);
+                    intent.setType("image/*");
+                }
+                try {
+                    startActivityForResult(intent, REQ_FILE);
+                } catch (ActivityNotFoundException e) {
+                    filePathCallback = null;
+                    callback.onReceiveValue(null);
+                    return false;
+                }
+                return true;
+            }
+        });
         web.setWebViewClient(new Client());
 
         if (savedInstanceState == null || web.restoreState(savedInstanceState) == null) {
@@ -244,7 +307,7 @@ public class MainActivity extends Activity {
                 + "<h2 style='margin:12px 0 6px;color:#f5c542'>Waking up the server…</h2>"
                 + "<p style='margin:0;color:#aaa'>The free server sleeps when idle. This takes up to a minute.<br>"
                 + "Attempt " + attempt + " of " + MAX_WAKE_ATTEMPTS + "</p>"
-                + "<div style='margin:22px auto 0;width:34px;height:34px;border:4px solid #333;border-top-color:#e53935;"
+                + "<div style='margin:22px auto 0;width:34px;height:34px;border:4px solid #333;border-top-color:#2f6df6;"
                 + "border-radius:50%;animation:s 1s linear infinite'></div></div>"
                 + "<style>@keyframes s{to{transform:rotate(360deg)}}</style>"
                 + "<script>setTimeout(function(){location.replace(" + org.json.JSONObject.quote(target) + ")},5000)</script>";

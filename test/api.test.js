@@ -112,6 +112,30 @@ test('full online flow', async () => {
   assert.equal(login.status, 200, JSON.stringify(login.data));
   const me = await call('GET', '/api/me', null, login.cookie);
   assert.equal(me.data.user.fullName, 'Jane Nandez');
+  // One device at a time: the new login ended the first session.
+  const old = await call('GET', '/api/me', null, a.cookie);
+  assert.equal(old.status, 401);
+  a.cookie = login.cookie;
+
+  // Profile photo + account editing.
+  const jpeg = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(400, 7)]);
+  const up = await call('POST', '/api/profile/avatar', { image: `data:image/jpeg;base64,${jpeg.toString('base64')}` }, a.cookie);
+  assert.equal(up.status, 200, JSON.stringify(up.data));
+  assert.equal(up.data.user.avatarV, 1);
+  const img = await fetch(`${BASE}/api/avatar/${a.user.id}`, { headers: { Cookie: a.cookie } });
+  assert.equal(img.status, 200);
+  assert.equal(img.headers.get('content-type'), 'image/jpeg');
+  const badImg = await call('POST', '/api/profile/avatar', { image: 'data:image/jpeg;base64,AAAA' }, a.cookie);
+  assert.equal(badImg.status, 400);
+  const ed = await call('POST', '/api/account/update', { fullName: 'Jane Nandez', username: `Jane_${uniq}` }, a.cookie);
+  assert.equal(ed.status, 200, JSON.stringify(ed.data));
+  assert.equal(ed.data.user.username, `Jane_${uniq}`);
+  const noPw = await call('POST', '/api/account/update', { phone: phone(9) }, a.cookie);
+  assert.equal(noPw.status, 400); // phone change needs the password
+  const pw = await call('POST', '/api/account/password', { currentPassword: 'Str0ng!Pass', newPassword: 'N3w!Passw0rd' }, a.cookie);
+  assert.equal(pw.status, 200, JSON.stringify(pw.data));
+  const pw2 = await call('POST', '/api/account/password', { currentPassword: 'N3w!Passw0rd', newPassword: 'Str0ng!Pass' }, a.cookie);
+  assert.equal(pw2.status, 200);
 
   // Free coins are off: the balance is only what was deposited.
   const daily = await call('POST', '/api/coins/daily', {}, a.cookie);
@@ -189,6 +213,9 @@ test('party table of 3 starts when three players join', async () => {
   ws[0].send({ t: 'queue', mode: 'party', stake: 200, players: 3 });
   const q = await ws[0].next((m) => m.t === 'queued');
   assert.equal(q.size, 3);
+  const pr = await ws[1].next((m) => m.t === 'presence' && m.tables?.length === 1);
+  assert.equal(pr.tables[0].size, 3);
+  assert.equal(pr.tables[0].waiting, 1);
   ws[1].send({ t: 'queue', mode: 'party', stake: 200, players: 3 });
   ws[2].send({ t: 'queue', mode: 'party', stake: 200, players: 3 });
   const m = await ws[2].next((x) => x.t === 'match');

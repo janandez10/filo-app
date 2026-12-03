@@ -3,7 +3,8 @@ import {
   progressPercent, cloneState, FINISH, TURN_SECONDS,
 } from './engine.js';
 import { BoardView, Dice, HEX } from './board.js';
-import { esc, fmt, sleep, modal, confirmModal, toast } from './ui.js';
+import { esc, fmt, sleep, modal, confirmModal, toast, avatarHtml } from './ui.js';
+import { playEmote, unlock, isMuted, setMuted } from './sfx.js';
 import { socket } from './socket.js';
 import { teamById, badgeSvg } from './teams.js';
 
@@ -95,7 +96,7 @@ export class GameView {
       card.style.setProperty('--pc', HEX[p.color]);
       const mine = this.isMine(p.color);
       const team = teamById(p.team);
-      const label = team ? badgeSvg(team) : p.isBot ? '⚽' : esc((p.name || '?')[0].toUpperCase());
+      const label = team ? badgeSvg(team) : p.isBot ? '⚽' : avatarHtml({ id: p.id, av: this.c.avatarOf?.(p.id) || 0, name: p.name });
       if (team) card.classList.add('has-badge');
       card.innerHTML = `
         <div class="pav">
@@ -120,8 +121,14 @@ export class GameView {
     if (this.c.canEmote) {
       const em = document.createElement('div');
       em.className = 'emotes';
-      em.innerHTML = EMOTES.map((e) => `<button type="button" data-e="${e}">${e}</button>`).join('');
-      em.onclick = (ev) => { const b = ev.target.closest('[data-e]'); if (b) this.c.emote(b.dataset.e); };
+      em.innerHTML = EMOTES.map((e) => `<button type="button" data-e="${e}">${e}</button>`).join('')
+        + `<button type="button" data-snd aria-label="Emoji sounds" title="Emoji sounds">${isMuted() ? '🔇' : '🔊'}</button>`;
+      em.onclick = (ev) => {
+        const snd = ev.target.closest('[data-snd]');
+        if (snd) { setMuted(!isMuted()); snd.textContent = isMuted() ? '🔇' : '🔊'; unlock(); return; }
+        const b = ev.target.closest('[data-e]');
+        if (b) { unlock(); this.c.emote(b.dataset.e); }
+      };
       right.append(em);
     }
     this.cardKey = players.map((p) => p.color).join();
@@ -137,6 +144,7 @@ export class GameView {
     if (this.destroyed) return;
     if (!this.state || this.cardKey !== state.players.map((p) => p.color).sort((a, b) => ['blue', 'red', 'yellow', 'green'].indexOf(a) - ['blue', 'red', 'yellow', 'green'].indexOf(b)).join()) {
       this.buildCards(state);
+      this.board.setOrientation(this.c.myColors.size === 1 ? [...this.c.myColors][0] : 'red');
       this.board.render(state);
     }
     this.busy = true;
@@ -251,6 +259,7 @@ export class GameView {
     b.className = 'emote-bubble';
     b.textContent = e;
     x.card.append(b);
+    playEmote(e);
     setTimeout(() => b.remove(), 2200);
   }
 }
@@ -407,6 +416,8 @@ export class OnlineController {
     this.first = match;
     this.offs = [];
   }
+
+  avatarOf(id) { return this.room.players.find((p) => p.id === id)?.av || 0; }
 
   metaFor(room) {
     const series = room.bestOf > 1 ? ` · Game ${room.gameNo}` : '';

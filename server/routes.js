@@ -49,6 +49,15 @@ async function deliverCode(user, channel, purpose) {
   return { sent: true, devCode: devVisible ? r.code : undefined };
 }
 
+/** One device at a time: a new login ends every older session and closes its live socket. */
+async function startSession(ctx, userId) {
+  await run('DELETE FROM sessions WHERE user_id=?', [userId]);
+  const token = await createSession(userId, ctx.req);
+  ctx.setCookie(sessionCookie(token, config.sessionDays * 86400));
+  lobby.kick(userId, 'Your account was opened on another device');
+  return token;
+}
+
 function pendingPayload(user, extra = {}) {
   return {
     pendingToken: signToken({ uid: user.id, p: 'verify' }, PENDING_TTL),
@@ -212,8 +221,7 @@ router.add('POST', '/api/auth/verify', async (ctx) => {
         [user.id, config.game.welcomeCoins, now()]);
     }
   });
-  const token = await createSession(user.id, ctx.req);
-  ctx.setCookie(sessionCookie(token, config.sessionDays * 86400));
+  const token = await startSession(ctx, user.id);
   return { user: publicUser(await getUser(user.id)) };
 });
 
@@ -232,8 +240,7 @@ router.add('POST', '/api/auth/login', async (ctx) => {
       needsVerification: true, ...pendingPayload(user, sent),
     });
   }
-  const token = await createSession(user.id, ctx.req);
-  ctx.setCookie(sessionCookie(token, config.sessionDays * 86400));
+  await startSession(ctx, user.id);
   return { user: publicUser(user) };
 });
 
@@ -455,4 +462,120 @@ router.add('GET', '/api/admin/users.csv', async (ctx) => {
   const esc = (v) => (v == null ? '' : /[",\n]/.test(String(v)) ? `"${String(v).replace(/"/g, '""')}"` : String(v));
   const csv = [cols.join(','), ...rows.map((r) => cols.map((c) => esc(r[c])).join(','))].join('\n');
   ctx.raw = { status: 200, headers: { 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': 'attachment; filename="ludo-league-users.csv"' }, body: csv };
+});
+
+/* ------------------------------------------------------------------ */
+/* Profile picture + account details                                   */
+/* ------------------------------------------------------------------ */
+
+router.add('GET', '/api/avatar/:id', async (ctx) => {
+  await requireUser(ctx);
+  const row = await one('SELECT avatar FROM users WHERE id=?', [Number(ctx.params.id) || 0]);
+  if (!row?.avatar) throw new HttpError(404, 'No photo');
+  ctx.raw = {
+    status: 200,
+    headers: { 'Content-Type': 'image/jpeg', 'Cache-Control': 'private, max-age=604800', 'X-Content-Type-Options': 'nosniff' },
+    body: Buffer.from(row.avatar, 'base64'),
+  };
+});
+
+router.add('POST', '/api/profile/avatar', async (ctx) => {
+  const u = await requireUser(ctx);
+  limit(`avatar:${u.id}`, 20, 3_600_000);
+  const m = /^data:image\/jpeg;base64,([A-Za-z0-9+/=]+)$/.exec(String(ctx.body.image || ''));
+  if (!m) throw new HttpError(400, 'Please choose a photo');
+  const buf = Buffer.from(m[1], 'base64');
+  if (buf.length < 200 || buf.length > 250_000 || buf[0] !== 0xff || buf[1] !== 0xd8) throw new HttpError(400, 'That photo could not be used — try another');
+  await run('UPDATE users SET avatar=?, avatar_v = avatar_v + 1 WHERE id=?', [m[1], u.id]);
+  lobby.refreshUser(u.id);
+  return { user: publicUser(await getUser(u.id)) };
+});
+
+router.add('POST', '/api/profile/avatar/remove', async (ctx) => {
+  const u = await requireUser(ctx);
+  await run('UPDATE users SET avatar=NULL, avatar_v = avatar_v + 1 WHERE id=?', [u.id]);
+  lobby.refreshUser(u.id);
+  return { user: publicUser(await getUser(u.id)) };
+});
+
+/** Edit name / username / phone. Changing the phone (your login) needs your password. */
+router.add('POST', '/api/account/update', async (ctx) => {
+  const u = await requireUser(ctx);
+  limit(`acct:${u.id}`, 20, 3_600_000);
+  const b = ctx.body;
+  const fields = {};
+  const set = {};
+  if (b.fullName != null) {
+    const fullName = String(b.fullName).trim().replace(/\s+/g, ' ');
+    const err = validateFullName(fullName);
+    if (err) fields.fullName = err; else set.full_name = fullName;
+  }
+  if (b.username != null && String(b.username).trim() !== u.username) {
+    const username = String(b.username).trim();
+    const err = validateUsername(username);
+    if (err) fields.username = err;
+    else if (await one('SELECT 1 FROM users WHERE lower(username)=lower(?) AND id<>?', [username, u.id])) fields.username = 'That username is taken';
+    else set.username = username;
+  }
+  if (b.phone != null) {
+    const phone = parseUgPhone(String(b.phone));
+    if (phone.error) fields.phone = phone.error;
+    else if (phone.e164 !== u.phone) {
+      if (!(await verifyPassword(String(b.currentPassword || ''), u.password_hash))) fields.currentPassword = 'Enter your current password to change your phone number';
+      else if (await one('SELECT 1 FROM users WHERE phone=? AND id<>?', [phone.e164, u.id])) fields.phone = 'An account with this phone number already exists';
+      else { set.phone = phone.e164; set.network = phone.network; }
+    }
+  }
+  if (Object.keys(fields).length) throw new HttpError(400, Object.values(fields)[0], { fields });
+  const keys = Object.keys(set);
+  if (keys.length) await run(`UPDATE users SET ${keys.map((k) => `${k}=?`).join(', ')} WHERE id=?`, [...Object.values(set), u.id]);
+  lobby.refreshUser(u.id);
+  return { user: publicUser(await getUser(u.id)) };
+});
+
+/** Change email: a code is sent to the NEW address and must be entered to confirm. */
+const pendingEmail = new Map(); // userId -> { email, exp }
+router.add('POST', '/api/account/email', async (ctx) => {
+  const u = await requireUser(ctx);
+  limit(`email-change:${u.id}`, 6, 3_600_000);
+  if (!(await verifyPassword(String(ctx.body.password || ''), u.password_hash))) throw new HttpError(401, 'Your password is incorrect');
+  const email = normalizeEmail(ctx.body.email);
+  const err = await validateEmail(email, { mxCheck: config.emailMxCheck });
+  if (err) throw new HttpError(400, err);
+  if (email === u.email.toLowerCase()) throw new HttpError(400, 'That is already your email');
+  if (await one('SELECT 1 FROM users WHERE lower(email)=? AND id<>?', [email, u.id])) throw new HttpError(409, 'An account with this email already exists');
+  const r = await issueCode(u.id, 'email', 'verify');
+  if (r.error) throw new HttpError(429, r.error, { retryIn: r.retryIn });
+  try {
+    await sendMail({ to: email, ...codeEmail({ username: u.full_name || u.username, code: r.code, purpose: 'verify' }) });
+  } catch (e) {
+    console.error('[account] email change delivery failed:', e.message);
+    throw new HttpError(502, 'We could not send the code. Check the address or try again shortly.');
+  }
+  pendingEmail.set(u.id, { email, exp: Date.now() + 10 * 60_000 });
+  return { sent: true, devCode: config.devExposeCodes && !emailConfigured() ? r.code : undefined };
+});
+
+router.add('POST', '/api/account/email/confirm', async (ctx) => {
+  const u = await requireUser(ctx);
+  limit(`email-confirm:${u.id}`, 10, 900_000);
+  const p = pendingEmail.get(u.id);
+  if (!p || p.exp < Date.now()) throw new HttpError(400, 'Start the email change again');
+  const err = await checkCode(u.id, 'email', 'verify', String(ctx.body.code || ''));
+  if (err) throw new HttpError(400, err);
+  try {
+    await run('UPDATE users SET email=?, email_verified=1 WHERE id=?', [p.email, u.id]);
+  } catch { throw new HttpError(409, 'An account with this email already exists'); }
+  pendingEmail.delete(u.id);
+  return { user: publicUser(await getUser(u.id)) };
+});
+
+router.add('POST', '/api/account/password', async (ctx) => {
+  const u = await requireUser(ctx);
+  limit(`pw-change:${u.id}`, 8, 3_600_000);
+  if (!(await verifyPassword(String(ctx.body.currentPassword || ''), u.password_hash))) throw new HttpError(401, 'Your current password is incorrect');
+  const pErr = validatePassword(ctx.body.newPassword, u.username);
+  if (pErr) throw new HttpError(400, pErr);
+  await run('UPDATE users SET password_hash=? WHERE id=?', [await hashPassword(ctx.body.newPassword), u.id]);
+  return { ok: true };
 });

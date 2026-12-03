@@ -19,6 +19,7 @@ async function request(method, url, body) {
     throw new ApiError(0, { error: 'Network error — check your connection' });
   }
   const data = await res.json().catch(() => ({}));
+  if (res.status === 401 && !url.startsWith('/api/auth/') && url !== '/api/me') window.dispatchEvent(new Event('ll:unauthorized'));
   if (!res.ok) throw new ApiError(res.status, data);
   return data;
 }

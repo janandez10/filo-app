@@ -77,6 +77,13 @@ export class BoardView {
     });
   }
 
+  /** Turn the board so `color`'s yard sits bottom-left on every device. */
+  setOrientation(color) {
+    const deg = { red: 0, blue: -90, yellow: 180, green: 90 }[color] || 0;
+    this.inner.style.transform = deg ? `rotate(${deg}deg)` : '';
+    this.inner.style.setProperty('--unrot', `${-deg}deg`);
+  }
+
   tokenEl(color, idx) {
     const key = `${color}${idx}`;
     let el = this.tokens.get(key);

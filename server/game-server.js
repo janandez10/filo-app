@@ -85,7 +85,7 @@ class Room {
     return {
       id: this.id, mode: this.mode, label: this.def.label, stake: this.stake, pot: this.pot, payout: this.payout,
       bestOf: this.def.bestOf, gameNo: this.gameNo, seriesWins: this.seriesWins,
-      players: this.state ? this.state.players.map((p) => ({ id: p.id, name: p.name, color: p.color })) : [],
+      players: this.state ? this.state.players.map((p) => ({ id: p.id, name: p.name, color: p.color, av: this.lobby.avOf(p.id) })) : [],
     };
   }
 
@@ -249,7 +249,27 @@ class Lobby {
   }
 
   remember(u) {
-    this.users.set(u.id, { username: u.username, fullName: u.full_name || u.username, coins: u.coins });
+    this.users.set(u.id, { username: u.username, fullName: u.full_name || u.username, coins: u.coins, av: u.avatar_v || 0 });
+  }
+
+  avOf(id) { return this.users.get(id)?.av || 0; }
+
+  /** A newer login elsewhere replaces this device: tell it, then close its sockets. */
+  kick(userId, reason) {
+    const set = this.conns.get(userId);
+    if (!set) return;
+    for (const c of [...set]) { try { c.send({ t: 'kicked', msg: reason }); c.close(4002, 'Signed in elsewhere'); } catch { /* already gone */ } }
+  }
+
+  /** Open Party tables other players can tap to join. */
+  tables() {
+    const out = [];
+    for (const [key, list] of this.queues) {
+      const m = /^party(\d):(\d+)$/.exec(key);
+      if (!m || !list.length) continue;
+      out.push({ key, mode: 'party', size: Number(m[1]), stake: Number(m[2]), waiting: list.length, host: list[0], hostName: this.nameOf(list[0]), hostAv: this.avOf(list[0]), members: [...list] });
+    }
+    return out;
   }
 
   nameOf(id) { return this.users.get(id)?.fullName || this.users.get(id)?.username || 'Player'; }
@@ -315,6 +335,7 @@ class Lobby {
       if (!u) return;
       this.remember(u);
       this.sendTo(userId, { t: 'me', me: publicUser(u) });
+      this.presenceSoon();
     }).catch((e) => console.error('[lobby] refresh', e.message));
   }
 
@@ -333,10 +354,10 @@ class Lobby {
       if (!u) continue;
       const status = this.userRoom.has(id) ? 'playing' : this.userQueue.has(id) ? 'searching' : 'free';
       if (status === 'playing') playing++;
-      players.push({ id, username: u.username, fullName: u.fullName, stake: this.userStake.get(id) || config.game.stakes[0], status });
+      players.push({ id, username: u.username, fullName: u.fullName, av: u.av || 0, stake: this.userStake.get(id) || config.game.stakes[0], status });
     }
     players.sort((a, b) => (a.status === 'free' ? 0 : 1) - (b.status === 'free' ? 0 : 1) || a.stake - b.stake || a.fullName.localeCompare(b.fullName));
-    return { online: players.length, playing, players: players.slice(0, 200) };
+    return { online: players.length, playing, players: players.slice(0, 200), tables: this.tables() };
   }
 
   presenceSoon() {
@@ -457,7 +478,7 @@ class Lobby {
     this.challenges.set(id, c);
     const fromU = this.users.get(from);
     const toU = this.users.get(to);
-    this.sendTo(to, { t: 'challengeIn', id, from: { id: from, username: fromU.username, fullName: fromU.fullName }, stake, mode, label: MODES[mode].label, expiresIn: 30 });
+    this.sendTo(to, { t: 'challengeIn', id, from: { id: from, username: fromU.username, fullName: fromU.fullName, av: fromU.av || 0 }, stake, mode, label: MODES[mode].label, expiresIn: 30 });
     this.sendTo(from, { t: 'challengeOut', id, to: { id: to, username: toU.username, fullName: toU.fullName }, stake, mode, expiresIn: 30 });
   }
 

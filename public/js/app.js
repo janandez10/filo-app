@@ -1,6 +1,6 @@
 import { api } from './api.js';
 import { socket } from './socket.js';
-import { esc, $, fmt, toast, modal, confirmModal, countdown } from './ui.js';
+import { esc, $, fmt, toast, modal, confirmModal, countdown, avatarHtml } from './ui.js';
 import { loginScreen, registerScreen, verifyScreen, forgotScreen } from './auth.js';
 import { OfflineController, OnlineController, setFullscreen } from './game.js';
 import { pickTeams } from './teams.js';
@@ -41,7 +41,7 @@ const displayName = (u) => (u?.fullName || u?.username || '').trim();
 /* Theme                                                               */
 /* ------------------------------------------------------------------ */
 const THEMES = [
-  { id: 'matatu', name: 'Matatu Red', sw: ['#111', '#1b1b1b', '#e3262f', '#f5b82e'] },
+  { id: 'matatu', name: 'Blue, Black & Gold', sw: ['#0a0b0f', '#14171f', '#2f6df6', '#f7c531'] },
   { id: 'midnight', name: 'Midnight Blue', sw: ['#0b0f1a', '#131b2e', '#3b82f6', '#f5b82e'] },
   { id: 'emerald', name: 'Emerald', sw: ['#0b1210', '#13201c', '#10b981', '#f5b82e'] },
   { id: 'royal', name: 'Royal Purple', sw: ['#120d18', '#1e1629', '#a855f7', '#f5b82e'] },
@@ -82,7 +82,19 @@ function startRealtime() {
     refreshChrome();
   });
   socket.on('me', (m) => { ctx.user = m.me; refreshChrome(); });
-  socket.on('presence', (m) => { ctx.presence = m; refreshChrome(); });
+  socket.on('presence', (m) => { ctx.presence = m; announceTables(m.tables || []); refreshChrome(); });
+  socket.on('kicked', (m) => {
+    // Another device logged in to this account.
+    socket.disconnect();
+    clearCachedUser();
+    ctx.user = null;
+    ctx.activeGame?.destroy?.();
+    ctx.activeGame = null;
+    document.querySelectorAll('#modal-root .modal-backdrop').forEach((el) => el.remove());
+    ctx.route = null;
+    ctx.go('login');
+    toast(m.msg || 'Signed in on another device', 'error', 6000);
+  });
   socket.on('stake', (m) => { ctx.myStake = m.stake; refreshChrome(); });
   socket.on('ticker', (m) => pushTicker(m.item.text));
   socket.on('queued', (m) => { ctx.queued = m; refreshChrome(); });
@@ -105,6 +117,28 @@ function startRealtime() {
     openOnlineGame(m);
   });
 }
+
+/** Pop-up when someone opens a Party table (the full banner lives at the top of the Play Online menu). */
+const seenTables = new Set();
+function announceTables(tables) {
+  const keys = new Set(tables.map((t) => `${t.key}:${t.host}`));
+  for (const t of tables) {
+    const k = `${t.key}:${t.host}`;
+    if (seenTables.has(k)) continue;
+    seenTables.add(k);
+    if (t.members.includes(ctx.user?.id) || ctx.route === 'online' || ctx.route === 'game') continue;
+    toast(`${t.hostName} opened a Party table (${t.size} players · ${fmt(t.stake)} coins) — open Play Online to join`, 'info', 6000);
+  }
+  for (const k of [...seenTables]) if (!keys.has(k)) seenTables.delete(k);
+}
+
+window.addEventListener('ll:unauthorized', () => {
+  if (!ctx.user) return;
+  socket.disconnect(); clearCachedUser(); ctx.user = null; ctx.activeGame = null; ctx.route = null;
+  document.querySelectorAll('#modal-root .modal-backdrop').forEach((el) => el.remove());
+  ctx.go('login');
+  toast('You were signed out — this account may be open on another device', 'error', 6000);
+});
 
 let challengeModal = null;
 function showChallenge(m) {
@@ -292,6 +326,7 @@ function lobbyScreen() {
       </div>
 
       <div class="lobby-col col-mid">
+        <div class="party-calls" data-calls></div>
         <div class="panel">
           <div class="tabs"><button class="tab active" data-tab="players">Online players</button><button class="tab" data-tab="top">Top players</button></div>
           <div data-tabbody></div>
@@ -300,7 +335,7 @@ function lobbyScreen() {
 
       <div class="lobby-col col-right">
         <div class="panel profile">
-          <div class="avatar">${initial(displayName(ctx.user))}</div>
+          <button class="avatar" data-modal="profile" aria-label="Edit profile" data-ava></button>
           <div><div class="uname">${esc(displayName(ctx.user))}</div><div class="muted" style="font-size:13px">${esc(ctx.user.network)} · ${esc(ctx.user.phone)}</div></div>
           <div class="stat-grid">
             <div class="stat"><span class="lbl">BAL.</span><b data-bal></b></div>
@@ -334,7 +369,7 @@ function lobbyScreen() {
           const free = p.status === 'free';
           const name = p.fullName || p.username;
           return `<button class="player-row" data-challenge="${p.id}" ${free ? '' : 'disabled'} aria-label="Play ${esc(name)} for ${fmt(p.stake)} coins">
-            <span class="pr-ava">${initial(name)}</span>
+            <span class="pr-ava">${avatarHtml({ id: p.id, av: p.av, name })}</span>
             <span class="pr-name"><b>${esc(name)}</b><small>@${esc(p.username)}</small></span>
             <span class="pr-stake"><span class="coin"></span>${fmt(p.stake)}</span>
             <span class="${free ? 'free' : 'busy'}">${free ? 'PLAY' : p.status === 'playing' ? 'PLAYING' : 'SEARCHING'}</span>
@@ -353,7 +388,20 @@ function lobbyScreen() {
     }
   };
 
+  const renderCalls = () => {
+    const box = $('[data-calls]', app);
+    if (!box) return;
+    const tables = (ctx.presence.tables || []).filter((t) => !t.members.includes(ctx.user.id));
+    box.innerHTML = ctx.queued ? '' : tables.map((t) => `<button class="party-call" data-join-table="${esc(t.key)}">
+        <span class="pc-ava">${avatarHtml({ id: t.host, av: t.hostAv, name: t.hostName })}</span>
+        <span><b>${esc(t.hostName)} needs players</b><small>Party · ${t.size} players · ${fmt(t.stake)} coins · ${t.waiting}/${t.size} joined</small></span>
+        <span class="go">JOIN</span></button>`).join('');
+  };
+
   const renderSide = () => {
+    renderCalls();
+    const ava = $('[data-ava]', app);
+    if (ava) ava.innerHTML = avatarHtml({ id: ctx.user.id, av: ctx.user.avatarV, name: displayName(ctx.user) });
     $('[data-bal]', app).textContent = fmt(ctx.user.coins);
     $('[data-pts]', app).textContent = fmt(board?.me?.points ?? 0);
     $('[data-sav]', app).textContent = fmt(ctx.user.savings);
@@ -382,6 +430,11 @@ function lobbyScreen() {
       const s = Number(t.dataset.stake || myStake());
       if (ctx.user.coins < s) return toast(`You need ${fmt(s)} coins — deposit with Mobile Money to play`, 'error');
       socket.send({ t: 'queue', mode: t.dataset.queue, stake: s, players: Number(t.dataset.players) || undefined });
+    } else if (t.dataset.joinTable) {
+      const tb = (ctx.presence.tables || []).find((x) => x.key === t.dataset.joinTable);
+      if (!tb) return toast('That table has already started', 'error');
+      if (ctx.user.coins < tb.stake) return toast(`You need ${fmt(tb.stake)} coins — deposit with Mobile Money to join`, 'error');
+      socket.send({ t: 'queue', mode: 'party', stake: tb.stake, players: tb.size });
     } else if (t.hasAttribute('data-cancel')) socket.send({ t: 'cancelQueue' });
     else if (t.dataset.challenge) {
       const p = ctx.presence.players.find((x) => x.id === Number(t.dataset.challenge));
@@ -597,19 +650,129 @@ const MODALS = {
   profile: () => profileModal(),
 };
 
+/** Pick/crop a photo to a 256px square JPEG data URL. */
+async function photoToJpeg(file, size = 256) {
+  let src;
+  if (window.createImageBitmap) src = await createImageBitmap(file);
+  else {
+    src = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = URL.createObjectURL(file); });
+  }
+  const w = src.width; const h = src.height; const side = Math.min(w, h);
+  const c = document.createElement('canvas');
+  c.width = size; c.height = size;
+  c.getContext('2d').drawImage(src, (w - side) / 2, (h - side) / 2, side, side, 0, 0, size, size);
+  return c.toDataURL('image/jpeg', 0.85);
+}
+
 function profileModal() {
   const u = ctx.user;
-  const m = modal(`<h2>${esc(displayName(u))}</h2>${u.fullName ? `<p class="muted" style="margin:-4px 0 6px">@${esc(u.username)}</p>` : ''}
-    <div class="stat-grid" style="display:grid;grid-template-columns:1fr 1fr;gap:6px;margin:10px 0">
+  const m = modal(`<h2>My account</h2>
+    <div class="photo-edit">
+      <div class="avatar" data-photo></div>
+      <div class="btns">
+        <button class="btn btn-sm btn-red" data-cam>📷 Take photo</button>
+        <button class="btn btn-sm" data-gal>🖼 Choose photo</button>
+        <button class="btn btn-sm" data-rmphoto hidden>Remove</button>
+      </div>
+      <input type="file" accept="image/*" capture="user" data-cam-in hidden>
+      <input type="file" accept="image/*" data-gal-in hidden>
+    </div>
+    <div class="stat-grid" style="display:grid;grid-template-columns:1fr 1fr;gap:6px;margin:6px 0">
       <div class="stat"><span class="lbl">Coins</span><b>${fmt(u.coins)}</b></div>
       <div class="stat"><span class="lbl">Points</span><b>${fmt(u.points)}</b></div>
       <div class="stat"><span class="lbl">Wins</span><b>${fmt(u.wins)}</b></div>
       <div class="stat"><span class="lbl">Games</span><b>${fmt(u.games)}</b></div>
-      <div class="stat wide"><span class="lbl">Email</span><span>${esc(u.email)} ✓</span></div>
-      <div class="stat wide"><span class="lbl">Phone</span><span><span class="net-badge net-${esc(u.network)}">${esc(u.network)}</span> ${esc(u.phone)} ✓</span></div>
     </div>
-    <div class="modal-actions"><button class="btn btn-red" data-logout>Log out</button></div>`);
-  m.el.querySelector('[data-logout]').onclick = async () => {
+
+    <div class="acct-sec"><h4>Details</h4>
+      <p class="form-error" data-err hidden></p>
+      <label>Full name</label><input class="input" data-f-name autocomplete="name" value="${esc(u.fullName || '')}">
+      <label>Username</label><input class="input" data-f-user autocapitalize="off" value="${esc(u.username)}">
+      <label>Phone (MTN / Airtel)</label><input class="input" data-f-phone inputmode="tel" value="${esc(u.phone)}">
+      <label>Current password <span class="muted">(only to change phone)</span></label><input class="input" type="password" data-f-pw autocomplete="current-password">
+      <button class="btn btn-red btn-sm" data-save>Save details</button>
+    </div>
+
+    <div class="acct-sec"><h4>Email</h4>
+      <p class="muted" style="margin:0 0 6px">${esc(u.email)} ✓</p>
+      <div data-email-step1>
+        <input class="input" type="email" data-e-new placeholder="New email address" autocomplete="email">
+        <input class="input" type="password" data-e-pw placeholder="Your password" autocomplete="current-password">
+        <button class="btn btn-sm" data-e-send>Send code to new email</button>
+      </div>
+      <div data-email-step2 hidden>
+        <p class="muted" style="margin:0 0 6px" data-e-note></p>
+        <input class="input" inputmode="numeric" maxlength="6" data-e-code placeholder="6-digit code">
+        <button class="btn btn-red btn-sm" data-e-ok>Confirm new email</button>
+      </div>
+    </div>
+
+    <div class="acct-sec"><h4>Password</h4>
+      <input class="input" type="password" data-p-old placeholder="Current password" autocomplete="current-password">
+      <input class="input" type="password" data-p-new placeholder="New password (8+, Aa 1 !)" autocomplete="new-password">
+      <button class="btn btn-sm" data-p-save>Change password</button>
+    </div>
+
+    <div class="modal-actions" style="margin-top:14px"><button class="btn btn-red" data-logout>Log out</button></div>`);
+  m.el.classList.add('acct');
+  const q = (sel) => m.el.querySelector(sel);
+  const showErr = (msg) => { const e = q('[data-err]'); e.textContent = msg || ''; e.hidden = !msg; };
+
+  const drawPhoto = () => {
+    q('[data-photo]').innerHTML = avatarHtml({ id: ctx.user.id, av: ctx.user.avatarV, name: displayName(ctx.user) });
+    q('[data-rmphoto]').hidden = !(ctx.user.avatarV > 0);
+  };
+  drawPhoto();
+  const upload = async (file) => {
+    if (!file) return;
+    try {
+      const image = await photoToJpeg(file);
+      const r = await api.post('/api/profile/avatar', { image });
+      ctx.user = r.user; refreshChrome(); drawPhoto(); toast('Profile photo updated', 'ok');
+    } catch (err) { toast(err.message || 'Could not use that photo', 'error'); }
+  };
+  q('[data-cam]').onclick = () => q('[data-cam-in]').click();
+  q('[data-gal]').onclick = () => q('[data-gal-in]').click();
+  q('[data-cam-in]').onchange = (e) => { upload(e.target.files[0]); e.target.value = ''; };
+  q('[data-gal-in]').onchange = (e) => { upload(e.target.files[0]); e.target.value = ''; };
+  q('[data-rmphoto]').onclick = async () => {
+    try { const r = await api.post('/api/profile/avatar/remove'); ctx.user = r.user; refreshChrome(); drawPhoto(); } catch (err) { toast(err.message, 'error'); }
+  };
+
+  q('[data-save]').onclick = async () => {
+    showErr('');
+    try {
+      const r = await api.post('/api/account/update', {
+        fullName: q('[data-f-name]').value, username: q('[data-f-user]').value,
+        phone: q('[data-f-phone]').value, currentPassword: q('[data-f-pw]').value,
+      });
+      ctx.user = r.user; cacheUser(r.user); refreshChrome(); toast('Details saved', 'ok');
+      q('[data-f-pw]').value = ''; q('[data-f-phone]').value = r.user.phone;
+    } catch (err) { showErr(err.message); }
+  };
+
+  q('[data-e-send]').onclick = async () => {
+    try {
+      const r = await api.post('/api/account/email', { email: q('[data-e-new]').value, password: q('[data-e-pw]').value });
+      q('[data-email-step1]').hidden = true; q('[data-email-step2]').hidden = false;
+      q('[data-e-note]').textContent = `Code sent to ${q('[data-e-new]').value.trim()}${r.devCode ? ` (dev code ${r.devCode})` : ''}`;
+    } catch (err) { toast(err.message, 'error'); }
+  };
+  q('[data-e-ok]').onclick = async () => {
+    try {
+      const r = await api.post('/api/account/email/confirm', { code: q('[data-e-code]').value });
+      ctx.user = r.user; refreshChrome(); toast('Email updated', 'ok'); m.close();
+    } catch (err) { toast(err.message, 'error'); }
+  };
+
+  q('[data-p-save]').onclick = async () => {
+    try {
+      await api.post('/api/account/password', { currentPassword: q('[data-p-old]').value, newPassword: q('[data-p-new]').value });
+      q('[data-p-old]').value = ''; q('[data-p-new]').value = ''; toast('Password changed', 'ok');
+    } catch (err) { toast(err.message, 'error'); }
+  };
+
+  q('[data-logout]').onclick = async () => {
     if (!(await confirmModal({ title: 'Log out?', body: 'You can log back in with your phone number and password.', ok: 'Log out' }))) return;
     await api.post('/api/auth/logout').catch(() => {});
     socket.disconnect();

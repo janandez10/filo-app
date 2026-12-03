@@ -75,3 +75,10 @@ export function detectNetwork(input) {
   const net = Object.keys(NETWORKS).find((n) => NETWORKS[n].includes(d.slice(0, 2)));
   return { network: net || null, valid: valid && !!net, digits: d };
 }
+
+/** Player photo (served by the server, cache-busted by version) or their initial. */
+export const avatarUrl = (id, v) => `/api/avatar/${Number(id)}?v=${Number(v) || 0}`;
+export function avatarHtml({ id, av, name }) {
+  if (av > 0 && id) return `<img class="av-img" src="${avatarUrl(id, av)}" alt="" loading="lazy" draggable="false">`;
+  return esc((name || '?').trim()[0]?.toUpperCase() || '?');
+}

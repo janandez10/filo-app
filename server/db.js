@@ -40,6 +40,8 @@ const TABLES = (pg) => {
       last_daily_claim TEXT,
       total_deposited  INTEGER NOT NULL DEFAULT 0,
       total_withdrawn  INTEGER NOT NULL DEFAULT 0,
+      avatar           TEXT,
+      avatar_v         INTEGER NOT NULL DEFAULT 0,
       created_at       TEXT NOT NULL,
       last_login_at    TEXT
     )`,
@@ -144,6 +146,8 @@ async function makePg(url) {
   await pool.query("ALTER TABLE users ADD COLUMN IF NOT EXISTS full_name TEXT NOT NULL DEFAULT ''");
   await pool.query('ALTER TABLE users ADD COLUMN IF NOT EXISTS total_deposited INTEGER NOT NULL DEFAULT 0');
   await pool.query('ALTER TABLE users ADD COLUMN IF NOT EXISTS total_withdrawn INTEGER NOT NULL DEFAULT 0');
+  await pool.query('ALTER TABLE users ADD COLUMN IF NOT EXISTS avatar TEXT');
+  await pool.query('ALTER TABLE users ADD COLUMN IF NOT EXISTS avatar_v INTEGER NOT NULL DEFAULT 0');
   for (const s of POST) await pool.query(s);
   return {
     kind: 'postgres',
@@ -178,6 +182,8 @@ async function makeSqlite(file) {
     if (!cols.includes('full_name')) db.exec("ALTER TABLE users ADD COLUMN full_name TEXT NOT NULL DEFAULT ''");
     if (!cols.includes('total_deposited')) db.exec('ALTER TABLE users ADD COLUMN total_deposited INTEGER NOT NULL DEFAULT 0');
     if (!cols.includes('total_withdrawn')) db.exec('ALTER TABLE users ADD COLUMN total_withdrawn INTEGER NOT NULL DEFAULT 0');
+    if (!cols.includes('avatar')) db.exec('ALTER TABLE users ADD COLUMN avatar TEXT');
+    if (!cols.includes('avatar_v')) db.exec('ALTER TABLE users ADD COLUMN avatar_v INTEGER NOT NULL DEFAULT 0');
   }
   for (const s of TABLES(false)) db.exec(s);
   for (const s of POST) db.exec(s);
@@ -255,6 +261,7 @@ export function publicUser(u) {
     emailVerified: !!u.email_verified,
     phoneVerified: !!u.phone_verified,
     lastDailyClaim: u.last_daily_claim,
+    avatarV: u.avatar_v || 0,
     createdAt: u.created_at,
   };
 }

@@ -44,7 +44,7 @@ const server = http.createServer(async (req, res) => {
   };
   try {
     ctx.userId = await sessionUserId(cookies[SESSION_COOKIE]);
-    if (req.method !== 'GET') ctx.body = await readJson(req);
+    if (req.method !== 'GET') ctx.body = await readJson(req, pathname === '/api/profile/avatar' ? 400_000 : undefined);
     const data = await match.handler(ctx);
     const headers = setCookies.length ? { 'Set-Cookie': setCookies } : {};
     if (ctx.raw) {
