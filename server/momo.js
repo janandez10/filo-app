@@ -97,3 +97,23 @@ export async function transferStatus(ref) {
   const j = await call('disbursement', 'GET', `/v1_0/transfer/${ref}`);
   return { status: j.status || 'PENDING', reason: j.reason?.code || j.reason };
 }
+
+/** SANDBOX ONLY: create an API user + key for a product from its subscription (primary) key. */
+export async function provisionSandbox(subKey, product) {
+  if (!PRODUCTS[product]) throw new Error('Product must be collection or disbursement');
+  const base = baseUrl();
+  if (targetEnv() !== 'sandbox') throw new Error('Only available in sandbox mode');
+  const user = crypto.randomUUID();
+  const r1 = await fetch(`${base}/v1_0/apiuser`, {
+    method: 'POST',
+    headers: { 'X-Reference-Id': user, 'Ocp-Apim-Subscription-Key': subKey, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ providerCallbackHost: 'example.com' }),
+    signal: AbortSignal.timeout(20_000),
+  });
+  if (r1.status !== 201) throw new Error(`MTN refused the key (${r1.status}). Make sure it belongs to the ${product === 'collection' ? 'Collections' : 'Disbursements'} product, not the Collection Widget.`);
+  const r2 = await fetch(`${base}/v1_0/apiuser/${user}/apikey`, { method: 'POST', headers: { 'Ocp-Apim-Subscription-Key': subKey }, signal: AbortSignal.timeout(20_000) });
+  if (!r2.ok) throw new Error(`Could not create the API key (${r2.status})`);
+  const { apiKey } = await r2.json();
+  const P = product.toUpperCase();
+  return { MOMO_ENV: 'sandbox', [`MOMO_${P}_SUB_KEY`]: subKey, [`MOMO_${P}_USER`]: user, [`MOMO_${P}_KEY`]: apiKey };
+}

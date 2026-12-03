@@ -107,6 +107,20 @@ $('#csv').onclick = async () => {
   a.click();
   URL.revokeObjectURL(url);
 };
+$('#momo').onclick = async () => {
+  try {
+    const st = await call('GET', '/api/admin/momo');
+    const msg = `MTN MoMo: collection ${st.collection ? 'ON' : 'off'}, disbursement ${st.disbursement ? 'ON' : 'off'} (${st.env}).\n\nCreate sandbox login now? Enter C for Collections or D for Disbursements (Cancel to stop):`;
+    const ans = (prompt(msg, 'C') || '').trim().toUpperCase();
+    if (!ans) return;
+    const product = ans.startsWith('D') ? 'disbursement' : 'collection';
+    const subKey = (prompt(`Paste the Primary key of your ${product === 'collection' ? 'Collections' : 'Disbursements'} subscription:`) || '').trim();
+    if (!subKey) return;
+    const r = await call('POST', '/api/admin/momo/sandbox-setup', { subKey, product });
+    const lines = Object.entries(r.env).map(([k, v]) => `${k}=${v}`).join('\n');
+    prompt('Copy these into Render → Environment (or send them to Claude). Select all and copy:', lines);
+  } catch (err) { alert(err.message); }
+};
 document.querySelector('.tabs').addEventListener('click', (e) => {
   const b = e.target.closest('[data-tab]');
   if (!b) return;

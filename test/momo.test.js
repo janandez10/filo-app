@@ -22,6 +22,8 @@ before(async () => {
       const json = (code, o) => { res.writeHead(code, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(o)); };
       const ref = req.headers['x-reference-id'];
       if (!req.headers['ocp-apim-subscription-key']) return json(401, {});
+      if (req.method === 'POST' && req.url === '/v1_0/apiuser') return json(201, {});
+      if (req.method === 'POST' && /\/v1_0\/apiuser\/[\w-]+\/apikey$/.test(req.url)) return json(201, { apiKey: 'generated-key' });
       if (req.url.endsWith('/token/')) return json(200, { access_token: 'tok', expires_in: 3600 });
       if (req.method === 'POST' && req.url.endsWith('/requesttopay')) { payments.set(ref, { body: JSON.parse(b), status: 'PENDING' }); return json(202, {}); }
       if (req.method === 'POST' && req.url.endsWith('/transfer')) { transfers.set(ref, { body: JSON.parse(b), status: 'PENDING' }); return json(202, {}); }
@@ -131,4 +133,14 @@ test('Airtel deposit still goes to manual approval; MTN withdrawal pays out thro
   assert.equal(row.status, 'completed');
   const me = await call('GET', '/api/me', null, a.cookie);
   assert.equal(me.data.user.coins, 2000);
+});
+
+test('admin sandbox setup creates an API user and key from a subscription key', async () => {
+  const r = await call('POST', '/api/admin/momo/sandbox-setup?key=adm', { subKey: 'abc123', product: 'collection' });
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  assert.equal(r.data.env.MOMO_COLLECTION_SUB_KEY, 'abc123');
+  assert.equal(r.data.env.MOMO_COLLECTION_KEY, 'generated-key');
+  assert.match(r.data.env.MOMO_COLLECTION_USER, /^[0-9a-f-]{36}$/);
+  const st = await call('GET', '/api/admin/momo?key=adm');
+  assert.equal(st.data.collection, true);
 });

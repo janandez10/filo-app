@@ -532,6 +532,19 @@ router.add('POST', '/api/admin/transactions/:id', async (ctx) => {
   return { ok: true };
 });
 
+/** Admin: which MoMo pieces are configured + sandbox helper (creates the API user/key from a subscription key). */
+router.add('GET', '/api/admin/momo', async (ctx) => {
+  requireAdmin(ctx);
+  return { collection: momo.collectionReady(), disbursement: momo.disbursementReady(), env: process.env.MOMO_ENV || 'sandbox' };
+});
+router.add('POST', '/api/admin/momo/sandbox-setup', async (ctx) => {
+  requireAdmin(ctx);
+  limit('momo-setup', 10, 3_600_000);
+  try {
+    return { env: await momo.provisionSandbox(String(ctx.body.subKey || '').trim(), String(ctx.body.product || 'collection')) };
+  } catch (e) { throw new HttpError(400, e.message); }
+});
+
 router.add('POST', '/api/admin/users/:id/coins', async (ctx) => {
   requireAdmin(ctx);
   const amount = Math.trunc(Number(ctx.body.amount));
