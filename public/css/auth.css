@@ -197,3 +197,6 @@
 }
 
 body:has(.lx) { background: #07080c; }
+
+.lx-finger { display: flex; align-items: center; justify-content: center; gap: 10px; width: 100%; margin-top: 14px; padding: 13px; border-radius: 14px; border: 1.5px solid var(--lx-red); background: rgba(47,109,246,.12); color: #fff; font-weight: 700; font-size: 16px; letter-spacing: .02em; }
+.lx-finger .fp { font-size: 26px; }

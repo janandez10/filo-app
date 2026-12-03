@@ -198,6 +198,22 @@ test('full online flow', async () => {
   wb.ws.close();
 });
 
+test('fingerprint device token: enroll → login → revoked by password change', async () => {
+  const u = await signUp('Finger Print', `fp${uniq}@example.com`, phone(9));
+  const en = await call('POST', '/api/auth/biometric/enroll', {}, u.cookie);
+  assert.equal(en.status, 200, JSON.stringify(en.data));
+  assert.ok(en.data.token.length >= 40);
+  const bad = await call('POST', '/api/auth/biometric/login', { token: 'x'.repeat(43) });
+  assert.equal(bad.status, 401);
+  const ok = await call('POST', '/api/auth/biometric/login', { token: en.data.token });
+  assert.equal(ok.status, 200, JSON.stringify(ok.data));
+  assert.equal(ok.data.user.fullName, 'Finger Print');
+  assert.equal((await call('GET', '/api/me', null, u.cookie)).status, 401); // the new login replaced the old session
+  const pw = await call('POST', '/api/account/password', { currentPassword: 'Str0ng!Pass', newPassword: 'N3w!Passw0rd' }, ok.cookie);
+  assert.equal(pw.status, 200);
+  assert.equal((await call('POST', '/api/auth/biometric/login', { token: en.data.token })).status, 401);
+});
+
 test('deposit fee is added on top of the amount', async () => {
   // Default fee is 0 → pay == amount; checked via the config endpoint.
   const cfg = await call('GET', '/api/config');

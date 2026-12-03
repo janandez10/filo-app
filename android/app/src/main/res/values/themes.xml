@@ -7,7 +7,7 @@
         <item name="android:windowBackground">@color/ll_bg</item>
         <item name="android:statusBarColor">@color/ll_bg</item>
         <item name="android:navigationBarColor">@color/ll_bg</item>
-        <item name="android:colorAccent">#E3262F</item>
-        <item name="android:colorPrimary">#E3262F</item>
+        <item name="android:colorAccent">#2F6DF6</item>
+        <item name="android:colorPrimary">#2F6DF6</item>
     </style>
 </resources>

@@ -1,4 +1,5 @@
 import { api } from './api.js';
+import { bio } from './bio.js';
 import { esc, $, toast, modal, passwordChecks, detectNetwork } from './ui.js';
 
 /* ------------------------------------------------------------------ */
@@ -206,10 +207,28 @@ export function loginScreen(app, ctx) {
       <div class="lx-row-end"><button type="button" class="lx-forgot" data-go="forgot">Forgot Password?</button></div>
       ${submitBtn('crown', 'Login')}
     </form>
+    ${bio.enabled() ? `<button type="button" class="lx-finger" data-finger><span class="fp">👆</span> Login with fingerprint</button>` : ''}
     <p class="lx-switch">Don't have an account? <button type="button" class="lx-link" data-go="register">Sign Up</button></p>`, { ctx });
   wireCommon(app, ctx);
   app.querySelectorAll('[data-go]').forEach((b) => { b.onclick = () => ctx.go(b.dataset.go); });
   const form = $('form', app);
+  const finger = $('[data-finger]', app);
+  const fingerLogin = async () => {
+    showErrors(app, null);
+    let token;
+    try { token = await bio.login(); } catch { return; } // cancelled or not recognised — stay on the login screen
+    try {
+      const { user } = await api.post('/api/auth/biometric/login', { token });
+      ctx.loggedIn(user);
+    } catch (err2) {
+      if (err2.status === 401) { bio.disable(); finger?.remove(); }
+      showErrors(app, err2);
+    }
+  };
+  if (finger) {
+    finger.onclick = fingerLogin;
+    setTimeout(fingerLogin, 400); // ask for the fingerprint straight away
+  }
   form.onsubmit = (e) => {
     e.preventDefault();
     const raw = $('#phone', app).value;

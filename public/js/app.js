@@ -1,5 +1,6 @@
 import { api } from './api.js';
 import { socket } from './socket.js';
+import { bio } from './bio.js';
 import { esc, $, fmt, toast, modal, confirmModal, countdown, avatarHtml } from './ui.js';
 import { loginScreen, registerScreen, verifyScreen, forgotScreen } from './auth.js';
 import { OfflineController, OnlineController, setFullscreen } from './game.js';
@@ -726,6 +727,10 @@ function profileModal() {
       </div>
     </div>
 
+    ${bio.available() ? `<div class="acct-sec"><h4>Fingerprint login</h4>
+      <p class="muted" style="margin:0 0 8px;font-size:14px" data-fp-note></p>
+      <button class="btn btn-sm" data-fp>…</button></div>` : ''}
+
     <div class="acct-sec"><h4>Password</h4>
       <input class="input" type="password" data-p-old placeholder="Current password" autocomplete="current-password">
       <input class="input" type="password" data-p-new placeholder="New password (8+, Aa 1 !)" autocomplete="new-password">
@@ -790,6 +795,38 @@ function profileModal() {
       q('[data-p-old]').value = ''; q('[data-p-new]').value = ''; toast('Password changed', 'ok');
     } catch (err) { toast(err.message, 'error'); }
   };
+
+  const fp = q('[data-fp]');
+  if (fp) {
+    const drawFp = () => {
+      const on = bio.enabled();
+      q('[data-fp-note]').textContent = on
+        ? `On for ${bio.name() || 'this phone'}. Open the app and touch the sensor to log in. Changing your password turns it off.`
+        : 'Log in by touching the fingerprint sensor instead of typing your password.';
+      fp.textContent = on ? 'Turn off fingerprint login' : 'Turn on fingerprint login';
+      fp.classList.toggle('btn-red', !on);
+    };
+    drawFp();
+    fp.onclick = async () => {
+      try {
+        if (bio.enabled()) {
+          bio.disable();
+          await api.post('/api/auth/biometric/disable').catch(() => {});
+          toast('Fingerprint login is off', 'ok');
+        } else {
+          const { token } = await api.post('/api/auth/biometric/enroll');
+          try {
+            await bio.enroll(token, displayName(ctx.user));
+            toast('Fingerprint login is on', 'ok');
+          } catch (e) {
+            await api.post('/api/auth/biometric/disable').catch(() => {});
+            throw e;
+          }
+        }
+      } catch (err) { if (err.message && err.message !== 'Cancelled') toast(err.message, 'error'); }
+      drawFp();
+    };
+  }
 
   q('[data-logout]').onclick = async () => {
     if (!(await confirmModal({ title: 'Log out?', body: 'You can log back in with your phone number and password.', ok: 'Log out' }))) return;

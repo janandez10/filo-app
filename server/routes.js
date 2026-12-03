@@ -1,4 +1,5 @@
 import { config } from './config.js';
+import crypto from 'node:crypto';
 import { one, all, run, tx, now, getUser, publicUser } from './db.js';
 import { HttpError, Router } from './http.js';
 import {
@@ -245,6 +246,38 @@ router.add('POST', '/api/auth/login', async (ctx) => {
   return { user: publicUser(user) };
 });
 
+/* ---- Fingerprint login (Android app). The phone keeps a random device token locked behind the fingerprint. ---- */
+const sha256 = (v) => crypto.createHash('sha256').update(v).digest('hex');
+
+router.add('POST', '/api/auth/biometric/enroll', async (ctx) => {
+  const u = await requireUser(ctx);
+  limit(`bio-enroll:${u.id}`, 10, 3_600_000);
+  const token = crypto.randomBytes(32).toString('base64url');
+  await tx(async (c) => {
+    await c.run('DELETE FROM biometric_tokens WHERE user_id=?', [u.id]); // one phone per account, like one session
+    await c.run('INSERT INTO biometric_tokens (token_hash, user_id, created_at) VALUES (?,?,?)', [sha256(token), u.id, now()]);
+  });
+  return { token };
+});
+
+router.add('POST', '/api/auth/biometric/login', async (ctx) => {
+  limit(`bio-login:${ctx.ip}`, 30, 900_000);
+  const token = String(ctx.body.token || '');
+  if (token.length < 30 || token.length > 100) throw new HttpError(401, 'Fingerprint login is no longer valid — log in with your password');
+  const row = await one('SELECT user_id FROM biometric_tokens WHERE token_hash=?', [sha256(token)]);
+  const user = row && await getUser(row.user_id);
+  if (!user || !user.email_verified) throw new HttpError(401, 'Fingerprint login is no longer valid — log in with your password');
+  await run('UPDATE biometric_tokens SET last_used_at=? WHERE token_hash=?', [now(), sha256(token)]);
+  await startSession(ctx, user.id);
+  return { user: publicUser(user) };
+});
+
+router.add('POST', '/api/auth/biometric/disable', async (ctx) => {
+  const u = await requireUser(ctx);
+  await run('DELETE FROM biometric_tokens WHERE user_id=?', [u.id]);
+  return { ok: true };
+});
+
 router.add('POST', '/api/auth/logout', async (ctx) => {
   await destroySession(ctx.cookies[SESSION_COOKIE]);
   ctx.setCookie(sessionCookie('', 0));
@@ -285,6 +318,7 @@ router.add('POST', '/api/auth/reset', async (ctx) => {
     // A successful reset also proves email ownership.
     await c.run('UPDATE users SET password_hash=?, email_verified=1 WHERE id=?', [hash, user.id]);
     await c.run('DELETE FROM sessions WHERE user_id=?', [user.id]);
+    await c.run('DELETE FROM biometric_tokens WHERE user_id=?', [user.id]);
   });
   return { ok: true };
 });
@@ -681,5 +715,6 @@ router.add('POST', '/api/account/password', async (ctx) => {
   const pErr = validatePassword(ctx.body.newPassword, u.username);
   if (pErr) throw new HttpError(400, pErr);
   await run('UPDATE users SET password_hash=? WHERE id=?', [await hashPassword(ctx.body.newPassword), u.id]);
+  await run('DELETE FROM biometric_tokens WHERE user_id=?', [u.id]); // a password change turns fingerprint login off everywhere
   return { ok: true };
 });

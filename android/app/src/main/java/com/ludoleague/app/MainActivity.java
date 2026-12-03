@@ -1,7 +1,6 @@
 package com.ludoleague.app;
 
 import android.annotation.SuppressLint;
-import android.app.Activity;
 import android.content.ActivityNotFoundException;
 import android.content.Intent;
 import android.content.SharedPreferences;
@@ -30,6 +29,7 @@ import java.io.File;
 import android.widget.FrameLayout;
 import android.widget.Toast;
 
+import androidx.fragment.app.FragmentActivity;
 import androidx.webkit.WebViewAssetLoader;
 
 import java.io.ByteArrayInputStream;
@@ -44,7 +44,8 @@ import java.util.Map;
  * can't be reached — or none is configured yet — it falls back to the web client
  * bundled inside the APK, which runs offline games vs the computer.
  */
-public class MainActivity extends Activity {
+public class MainActivity extends FragmentActivity {
+    private FingerprintVault vault;
     private static final int REQ_FILE = 4711;
     private ValueCallback<Uri[]> filePathCallback;
     private Uri cameraUri;
@@ -314,6 +315,17 @@ public class MainActivity extends Activity {
         web.loadDataWithBaseURL(null, html, "text/html", "utf-8", null);
     }
 
+    private FingerprintVault vault() {
+        if (vault == null) vault = new FingerprintVault(this, prefs);
+        return vault;
+    }
+
+    /** Reports a fingerprint result back to the web page (see public/js/bio.js). */
+    private void bioResult(String id, boolean ok, String payload) {
+        runOnUiThread(() -> web.evaluateJavascript("window.__llBio&&window.__llBio("
+                + org.json.JSONObject.quote(id) + "," + ok + "," + org.json.JSONObject.quote(payload == null ? "" : payload) + ")", null));
+    }
+
     /** Exposed to the web app as window.LudoApp. */
     private class Bridge {
         @JavascriptInterface
@@ -324,6 +336,28 @@ public class MainActivity extends Activity {
 
         @JavascriptInterface
         public boolean isFullscreen() { return MainActivity.this.isFullscreen(); }
+
+        @JavascriptInterface
+        public boolean biometricAvailable() { return vault().available(); }
+
+        @JavascriptInterface
+        public boolean biometricEnabled() { return vault().enabled(); }
+
+        @JavascriptInterface
+        public String biometricName() { return vault().name(); }
+
+        @JavascriptInterface
+        public void biometricEnroll(String id, String token, String name) {
+            runOnUiThread(() -> vault().enroll(token, name, (ok, payload) -> bioResult(id, ok, payload)));
+        }
+
+        @JavascriptInterface
+        public void biometricLogin(String id) {
+            runOnUiThread(() -> vault().login((ok, payload) -> bioResult(id, ok, payload)));
+        }
+
+        @JavascriptInterface
+        public void biometricDisable() { vault().disable(); }
 
         @JavascriptInterface
         public void setFullscreen(boolean on) {

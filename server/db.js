@@ -67,6 +67,13 @@ const TABLES = (pg) => {
       ip         TEXT,
       user_agent TEXT
     )`,
+    `CREATE TABLE IF NOT EXISTS biometric_tokens (
+      token_hash   TEXT PRIMARY KEY,
+      user_id      INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      created_at   TEXT NOT NULL,
+      last_used_at TEXT
+    )`,
+    'CREATE INDEX IF NOT EXISTS idx_bio_user ON biometric_tokens(user_id)',
     `CREATE TABLE IF NOT EXISTS matches (
       id         ${id},
       mode       TEXT NOT NULL,
