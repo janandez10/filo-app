@@ -4,7 +4,7 @@ import {
 } from './engine.js';
 import { BoardView, Dice, HEX } from './board.js';
 import { esc, fmt, sleep, modal, confirmModal, toast, avatarHtml } from './ui.js';
-import { playEmote, unlock, isMuted, setMuted } from './sfx.js';
+import { playEmote, playResult, unlock, isMuted, setMuted } from './sfx.js';
 import { socket } from './socket.js';
 import { teamById, badgeSvg } from './teams.js';
 
@@ -277,6 +277,7 @@ export class GameView {
 /* ======================================================================== */
 
 export function resultModal({ won, title, lines = [], primary, secondary }) {
+  playResult(won);
   const m = modal(`<div class="result">
       <div class="trophy">${won ? '🏆' : '🎲'}</div>
       <h2 class="display">${esc(title)}</h2>

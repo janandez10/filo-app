@@ -67,10 +67,53 @@ const SOUNDS = {
   GG: (a) => { [523, 659, 784, 1047].forEach((f, i) => tone(a, { f0: f, t: i * 0.11, d: 0.3, type: 'triangle', vol: 0.2 })); },
 };
 
-export function playEmote(e) {
+/* Optional real recordings: drop files in public/sounds/ and list them in public/sounds/sounds.json,
+   e.g. { "😂": "laugh.mp3", "🔥": "fire.mp3", "win": "win.mp3", "lose": "lose.mp3" }.
+   Anything not listed falls back to the built-in synthesized sound. */
+const samples = new Map();
+let manifest = null;
+async function sample(key) {
+  if (samples.has(key)) return samples.get(key);
+  const a = ctx();
+  if (!a) return null;
+  try {
+    if (!manifest) manifest = await fetch('/sounds/sounds.json', { cache: 'no-cache' }).then((r) => (r.ok ? r.json() : {})).catch(() => ({}));
+    if (!manifest[key]) { samples.set(key, null); return null; }
+    const buf = await fetch(`/sounds/${encodeURIComponent(manifest[key])}`).then((r) => r.arrayBuffer());
+    const decoded = await a.decodeAudioData(buf);
+    samples.set(key, decoded);
+    return decoded;
+  } catch { samples.set(key, null); return null; }
+}
+function playSample(a, buf) {
+  const src = a.createBufferSource();
+  const g = a.createGain();
+  g.gain.value = 0.9;
+  src.buffer = buf;
+  src.connect(g).connect(a.destination);
+  src.start();
+}
+
+async function play(key, fallback) {
   if (muted) return;
   try {
     const a = ctx();
-    if (a) (SOUNDS[e] || SOUNDS['👍'])(a);
+    if (!a) return;
+    const buf = await sample(key);
+    if (buf) playSample(a, buf); else fallback(a);
   } catch { /* audio unavailable */ }
 }
+
+export const playEmote = (e) => play(e, (a) => (SOUNDS[e] || SOUNDS['👍'])(a));
+
+const WIN = (a) => {
+  [523, 659, 784, 1047, 784, 1047, 1319].forEach((f, i) => tone(a, { f0: f, t: i * 0.12, d: 0.28, type: 'triangle', vol: 0.22 }));
+  [262, 330, 392].forEach((f) => tone(a, { f0: f, t: 0.84, d: 0.9, type: 'sine', vol: 0.14 }));
+};
+const LOSE = (a) => {
+  [392, 370, 330, 262].forEach((f, i) => tone(a, { f0: f, f1: f * 0.97, t: i * 0.26, d: 0.34, type: 'sawtooth', vol: 0.11 }));
+  tone(a, { f0: 131, f1: 98, t: 1.0, d: 0.8, type: 'triangle', vol: 0.18 });
+};
+/** Game over: fanfare for the winner, sad trombone for everyone else. */
+export const playResult = (won) => play(won ? 'win' : 'lose', won ? WIN : LOSE);
+
