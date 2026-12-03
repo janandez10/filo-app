@@ -24,6 +24,10 @@ export const bio = {
   /** This phone already has fingerprint login switched on. */
   enabled: () => { try { return !!native()?.biometricEnabled?.(); } catch { return false; } },
   name: () => { try { return native()?.biometricName?.() || ''; } catch { return ''; } },
+  /** App lock: ask for the fingerprint when the app is opened or comes back after a while. */
+  lockEnabled: () => { try { return !!native()?.lockEnabled?.(); } catch { return false; } },
+  setLock: (on) => call('lockSet', !!on),
+  unlock: () => call('lockUnlock'),
   enroll: (token, name) => call('biometricEnroll', token, name || ''),
   login: () => call('biometricLogin'),
   disable: () => { try { native()?.biometricDisable?.(); } catch { /* ignore */ } },

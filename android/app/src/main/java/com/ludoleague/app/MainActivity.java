@@ -9,6 +9,7 @@ import android.graphics.Insets;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.SystemClock;
 import android.view.View;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
@@ -46,6 +47,8 @@ import java.util.Map;
  */
 public class MainActivity extends FragmentActivity {
     private FingerprintVault vault;
+    private long stoppedAt = 0;      // when the app last went to the background
+    private boolean skipLock = false; // photo picker / camera also leave the app briefly
     private static final int REQ_FILE = 4711;
     private ValueCallback<Uri[]> filePathCallback;
     private Uri cameraUri;
@@ -69,6 +72,8 @@ public class MainActivity extends FragmentActivity {
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         if (requestCode == REQ_FILE) {
+            skipLock = false;
+            stoppedAt = 0;
             Uri[] result = null;
             if (resultCode == RESULT_OK) {
                 if (data != null && data.getData() != null) result = new Uri[] { data.getData() };
@@ -143,6 +148,7 @@ public class MainActivity extends FragmentActivity {
             public boolean onShowFileChooser(WebView view, ValueCallback<Uri[]> callback, FileChooserParams params) {
                 if (filePathCallback != null) filePathCallback.onReceiveValue(null);
                 filePathCallback = callback;
+                skipLock = true;
                 cameraUri = null;
                 Intent intent = null;
                 if (params != null && params.isCaptureEnabled()) intent = cameraIntent();
@@ -315,6 +321,22 @@ public class MainActivity extends FragmentActivity {
         web.loadDataWithBaseURL(null, html, "text/html", "utf-8", null);
     }
 
+    @Override
+    protected void onStop() {
+        super.onStop();
+        stoppedAt = SystemClock.elapsedRealtime();
+    }
+
+    @Override
+    protected void onStart() {
+        super.onStart();
+        // Coming back after 20+ seconds away: lock the screen until the fingerprint is given.
+        if (stoppedAt > 0 && !skipLock && SystemClock.elapsedRealtime() - stoppedAt > 20_000 && vault().lockEnabled() && web != null) {
+            web.evaluateJavascript("window.__llLock&&window.__llLock()", null);
+        }
+        stoppedAt = 0;
+    }
+
     private FingerprintVault vault() {
         if (vault == null) vault = new FingerprintVault(this, prefs);
         return vault;
@@ -358,6 +380,19 @@ public class MainActivity extends FragmentActivity {
 
         @JavascriptInterface
         public void biometricDisable() { vault().disable(); }
+
+        @JavascriptInterface
+        public boolean lockEnabled() { return vault().lockEnabled(); }
+
+        @JavascriptInterface
+        public void lockSet(String id, boolean on) {
+            runOnUiThread(() -> vault().setLock(on, (ok, payload) -> bioResult(id, ok, payload)));
+        }
+
+        @JavascriptInterface
+        public void lockUnlock(String id) {
+            runOnUiThread(() -> vault().authenticate("Touch the sensor to unlock", (ok, payload) -> bioResult(id, ok, payload)));
+        }
 
         @JavascriptInterface
         public void setFullscreen(boolean on) {

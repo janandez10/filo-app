@@ -200,3 +200,10 @@ body:has(.lx) { background: #07080c; }
 
 .lx-finger { display: flex; align-items: center; justify-content: center; gap: 10px; width: 100%; margin-top: 14px; padding: 13px; border-radius: 14px; border: 1.5px solid var(--lx-red); background: rgba(47,109,246,.12); color: #fff; font-weight: 700; font-size: 16px; letter-spacing: .02em; }
 .lx-finger .fp { font-size: 26px; }
+
+#applock { position: fixed; inset: 0; z-index: 9000; display: grid; place-items: center; padding: 24px; text-align: center;
+  background: radial-gradient(70% 50% at 50% 35%, rgba(47,109,246,.28), transparent 70%), #06080f; }
+#applock .al-box { display: grid; gap: 12px; justify-items: center; max-width: 320px; }
+#applock .al-ico { font-size: 64px; filter: drop-shadow(0 8px 24px rgba(47,109,246,.6)); }
+#applock h2 { margin: 0; font-family: var(--font-display, 'Teko', sans-serif); font-size: 34px; letter-spacing: .03em; color: #fff; }
+#applock .btn { width: 100%; }

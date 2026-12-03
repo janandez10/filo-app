@@ -31,6 +31,7 @@ final class FingerprintVault {
     private static final String P_CT = "bio_ct";
     private static final String P_IV = "bio_iv";
     private static final String P_NAME = "bio_name";
+    private static final String P_LOCK = "app_lock";
     private static final int STRONG = BiometricManager.Authenticators.BIOMETRIC_STRONG;
 
     private final FragmentActivity act;
@@ -49,8 +50,36 @@ final class FingerprintVault {
 
     String name() { return prefs.getString(P_NAME, ""); }
 
+    boolean lockEnabled() { return prefs.getBoolean(P_LOCK, false) && available(); }
+
+    /** Plain fingerprint check (no secret involved) — used to unlock the app and to change the lock setting. */
+    void authenticate(String subtitle, Result cb) {
+        if (!available()) { cb.done(false, "Set up a fingerprint in your phone's settings first"); return; }
+        BiometricPrompt.PromptInfo info = new BiometricPrompt.PromptInfo.Builder()
+                .setTitle("Ludo League")
+                .setSubtitle(subtitle)
+                .setNegativeButtonText("Cancel")
+                .setAllowedAuthenticators(STRONG)
+                .build();
+        new BiometricPrompt(act, ContextCompat.getMainExecutor(act), new BiometricPrompt.AuthenticationCallback() {
+            @Override
+            public void onAuthenticationSucceeded(@NonNull BiometricPrompt.AuthenticationResult r) { cb.done(true, "ok"); }
+
+            @Override
+            public void onAuthenticationError(int code, @NonNull CharSequence msg) { cb.done(false, "Cancelled"); }
+        }).authenticate(info);
+    }
+
+    /** Turn the app lock on/off; both directions need a fingerprint so nobody else can change it. */
+    void setLock(boolean on, Result cb) {
+        authenticate(on ? "Touch the sensor to lock the app with your fingerprint" : "Touch the sensor to turn off the app lock", (ok, payload) -> {
+            if (ok) prefs.edit().putBoolean(P_LOCK, on).apply();
+            cb.done(ok, payload);
+        });
+    }
+
     void disable() {
-        prefs.edit().remove(P_CT).remove(P_IV).remove(P_NAME).apply();
+        prefs.edit().remove(P_CT).remove(P_IV).remove(P_NAME).apply(); // (the app lock setting is separate)
         try {
             KeyStore ks = KeyStore.getInstance("AndroidKeyStore");
             ks.load(null);

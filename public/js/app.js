@@ -727,9 +727,11 @@ function profileModal() {
       </div>
     </div>
 
-    ${bio.available() ? `<div class="acct-sec"><h4>Fingerprint login</h4>
+    ${bio.available() ? `<div class="acct-sec"><h4>Fingerprint</h4>
       <p class="muted" style="margin:0 0 8px;font-size:14px" data-fp-note></p>
-      <button class="btn btn-sm" data-fp>…</button></div>` : ''}
+      <button class="btn btn-sm" data-fp>…</button>
+      <p class="muted" style="margin:12px 0 8px;font-size:14px" data-lock-note></p>
+      <button class="btn btn-sm" data-lock>…</button></div>` : ''}
 
     <div class="acct-sec"><h4>Password</h4>
       <input class="input" type="password" data-p-old placeholder="Current password" autocomplete="current-password">
@@ -806,6 +808,20 @@ function profileModal() {
       fp.textContent = on ? 'Turn off fingerprint login' : 'Turn on fingerprint login';
       fp.classList.toggle('btn-red', !on);
     };
+    const lk = q('[data-lock]');
+    const drawLock = () => {
+      const on = bio.lockEnabled();
+      q('[data-lock-note]').textContent = on
+        ? 'App lock is on: your fingerprint is needed to open the app, or to return to it after 20 seconds away.'
+        : 'App lock: ask for your fingerprint every time the app is opened, so nobody else can use it.';
+      lk.textContent = on ? 'Turn off app lock' : 'Lock the app with my fingerprint';
+      lk.classList.toggle('btn-red', !on);
+    };
+    drawLock();
+    lk.onclick = async () => {
+      try { await bio.setLock(!bio.lockEnabled()); toast(bio.lockEnabled() ? 'App lock is on' : 'App lock is off', 'ok'); } catch (e) { if (e.message !== 'Cancelled') toast(e.message, 'error'); }
+      drawLock();
+    };
     drawFp();
     fp.onclick = async () => {
       try {
@@ -878,6 +894,33 @@ window.__llBack = () => {
   return false;
 };
 
+/** Fingerprint app lock: covers the app until the fingerprint is given (or the player chooses to log in with a password). */
+let lockEl = null;
+function showLock() {
+  if (lockEl || !ctx.user || !bio.lockEnabled()) return;
+  lockEl = document.createElement('div');
+  lockEl.id = 'applock';
+  lockEl.innerHTML = `<div class="al-box">
+    <div class="al-ico">🔒</div>
+    <h2>Ludo League is locked</h2>
+    <p class="muted">Touch the fingerprint sensor to continue.</p>
+    <button class="btn btn-red" data-unlock>👆 Unlock</button>
+    <button class="lx-link" data-pw>Use password instead</button></div>`;
+  document.body.append(lockEl);
+  const tryUnlock = async () => {
+    try { await bio.unlock(); lockEl?.remove(); lockEl = null; } catch { /* stays locked */ }
+  };
+  lockEl.querySelector('[data-unlock]').onclick = tryUnlock;
+  lockEl.querySelector('[data-pw]').onclick = async () => {
+    await api.post('/api/auth/logout').catch(() => {});
+    socket.disconnect(); clearCachedUser(); ctx.user = null;
+    lockEl.remove(); lockEl = null;
+    ctx.go('login');
+  };
+  setTimeout(tryUnlock, document.getElementById('splash') ? 3000 : 300);
+}
+window.__llLock = showLock;
+
 // Launch banner: stays at least ~2.8 s, then fades away revealing the app underneath.
 (function splash() {
   const el = document.getElementById('splash');
@@ -905,5 +948,6 @@ window.__llBack = () => {
     startRealtime();
   } catch { /* not logged in */ }
   render();
+  showLock(); // cold start with the app lock on
   window.__hideSplash?.();
 })();
