@@ -13,6 +13,7 @@ import { sendMail, codeEmail, emailConfigured } from './mailer.js';
 // import { sendSms, smsConfigured } from './sms.js';
 import { currentSeason, SEASON_PRIZES } from './season.js';
 import { lobby } from './game-server.js';
+import * as momo from './momo.js';
 
 export const router = new Router();
 const PENDING_TTL = 60 * 60_000;
@@ -344,23 +345,95 @@ router.add('POST', '/api/coins/request', async (ctx) => {
   const pay = amount + fee;
   const wFee = type === 'withdraw' ? Math.ceil((amount * config.game.withdrawFeePercent) / 100) : 0;
   const receive = amount - wFee;
-  await tx(async (c) => {
+  // MTN deposits are charged straight to the player's MoMo wallet (they approve with their PIN on the phone).
+  const auto = type === 'deposit' && phone.network === 'MTN' && momo.collectionReady();
+  const ref = auto ? momo.newRef() : null;
+  const txId = await tx(async (c) => {
     if (type === 'withdraw') {
       const r = await c.run('UPDATE users SET coins = coins - ? WHERE id=? AND coins >= ?', [amount, u.id, amount]); // held until processed
       if (!r.changes) throw new HttpError(400, 'Not enough coins');
     }
-    await c.run("INSERT INTO transactions (user_id, type, amount, network, phone, status, note, created_at) VALUES (?,?,?,?,?, 'pending', ?, ?)",
+    const ins = await c.one("INSERT INTO transactions (user_id, type, amount, network, phone, status, note, ref, created_at) VALUES (?,?,?,?,?, 'pending', ?, ?, ?) RETURNING id",
       [u.id, type, amount, phone.network, phone.e164,
         fee ? `${phone.network} deposit · pay ${pay.toLocaleString()} UGX (includes ${fee.toLocaleString()} fee) → credits ${amount.toLocaleString()}`
           : wFee ? `${phone.network} withdrawal · send ${receive.toLocaleString()} UGX (${wFee.toLocaleString()} fee deducted from ${amount.toLocaleString()})`
-          : `${phone.network} ${type} request`, now()]);
+          : `${phone.network} ${type} request`, ref, now()]);
+    return Number(ins.id);
   });
+  if (auto) {
+    try {
+      await momo.requestToPay({ ref, amount: pay, phone: phone.e164, externalId: txId, message: 'Ludo League deposit' });
+    } catch (e) {
+      console.error('[momo] requestToPay failed:', e.message);
+      await run("UPDATE transactions SET status='failed', processed_at=?, note=? WHERE id=? AND status='pending'", [now(), 'MTN MoMo could not start the payment', txId]);
+      throw new HttpError(502, 'We could not start the MTN MoMo payment. Check the number and try again.');
+    }
+    return { user: publicUser(await getUser(u.id)), txId, pay,
+      message: `Check your phone — approve the ${pay.toLocaleString()} UGX MTN MoMo request by entering your PIN.` };
+  }
   lobby.refreshUser(u.id);
   return { user: publicUser(await getUser(u.id)), message: type === 'deposit' && fee
       ? `Deposit request received. Send ${pay.toLocaleString()} UGX (includes a ${fee.toLocaleString()} fee) — you'll get ${amount.toLocaleString()} coins once it is confirmed.`
       : type === 'withdraw' && wFee
         ? `Withdrawal request received. ${amount.toLocaleString()} coins are held; you'll receive ${receive.toLocaleString()} UGX (${wFee.toLocaleString()} fee) once it is paid out.`
       : `${type === 'withdraw' ? 'Withdrawal' : 'Deposit'} request received. You'll be notified once it is processed.` };
+});
+
+/* ---- MTN MoMo: settle pending payments by asking MTN for the real status ---- */
+const MOMO_EXPIRE_MS = 20 * 60_000;
+
+async function settleMomo(row) {
+  if (!row || row.status !== 'pending' || !row.ref) return row;
+  try {
+    if (row.type === 'deposit') {
+      const st = await momo.paymentStatus(row.ref);
+      if (st.status === 'SUCCESSFUL') {
+        await tx(async (c) => {
+          const r = await c.run("UPDATE transactions SET status='completed', processed_at=? WHERE id=? AND status='pending'", [now(), row.id]);
+          if (r.changes) await c.run('UPDATE users SET coins = coins + ?, total_deposited = total_deposited + ? WHERE id=?', [row.amount, row.amount, row.user_id]);
+        });
+      } else if (st.status === 'FAILED' || Date.now() - Date.parse(`${row.created_at.replace(' ', 'T')}Z`) > MOMO_EXPIRE_MS) {
+        await run("UPDATE transactions SET status='failed', processed_at=?, note=? WHERE id=? AND status='pending'",
+          [now(), `MTN MoMo payment ${st.status === 'FAILED' ? 'was declined or failed' : 'timed out'}${st.reason ? ` (${st.reason})` : ''}`, row.id]);
+      }
+    } else if (row.type === 'withdraw') {
+      const st = await momo.transferStatus(row.ref);
+      if (st.status === 'SUCCESSFUL') {
+        await tx(async (c) => {
+          const r = await c.run("UPDATE transactions SET status='completed', processed_at=? WHERE id=? AND status='pending'", [now(), row.id]);
+          if (r.changes) await c.run('UPDATE users SET total_withdrawn = total_withdrawn + ? WHERE id=?', [row.amount, row.user_id]);
+        });
+      } else if (st.status === 'FAILED') {
+        await tx(async (c) => { // payout failed: give the held coins back
+          const r = await c.run("UPDATE transactions SET status='failed', processed_at=?, note=? WHERE id=? AND status='pending'", [now(), `MTN MoMo payout failed${st.reason ? ` (${st.reason})` : ''} — coins returned`, row.id]);
+          if (r.changes) await c.run('UPDATE users SET coins = coins + ? WHERE id=?', [row.amount, row.user_id]);
+        });
+      }
+    }
+  } catch (e) { console.error('[momo] settle', row.id, e.message); }
+  const fresh = await one('SELECT * FROM transactions WHERE id=?', [row.id]);
+  if (fresh && fresh.status !== 'pending') lobby.refreshUser(fresh.user_id);
+  return fresh;
+}
+
+/** Background check so deposits are credited even if the player closed the app. */
+export function startMomoSweeper() {
+  if (!momo.collectionReady() && !momo.disbursementReady()) return;
+  console.log('[momo] MTN MoMo enabled');
+  setInterval(async () => {
+    try {
+      const rows = await all("SELECT * FROM transactions WHERE status='pending' AND ref IS NOT NULL ORDER BY id LIMIT 30");
+      for (const r of rows) await settleMomo(r);
+    } catch (e) { console.error('[momo] sweeper', e.message); }
+  }, 10_000).unref();
+}
+
+router.add('GET', '/api/coins/transactions/:id', async (ctx) => {
+  const u = await requireUser(ctx);
+  let row = await one('SELECT * FROM transactions WHERE id=? AND user_id=?', [Number(ctx.params.id) || 0, u.id]);
+  if (!row) throw new HttpError(404, 'Not found');
+  if (row.status === 'pending' && row.ref) row = await settleMomo(row);
+  return { status: row.status, note: row.note, user: publicUser(await getUser(u.id)) };
 });
 
 router.add('GET', '/api/coins/transactions', async (ctx) => {
@@ -425,6 +498,24 @@ router.add('GET', '/api/admin/overview', async (ctx) => {
 router.add('POST', '/api/admin/transactions/:id', async (ctx) => {
   requireAdmin(ctx);
   const approve = ctx.body.action === 'approve';
+  // Approving an MTN withdrawal sends the money through MoMo; the sweeper marks it completed once MTN confirms.
+  if (approve && momo.disbursementReady()) {
+    const w = await one("SELECT * FROM transactions WHERE id=? AND status='pending'", [Number(ctx.params.id)]);
+    if (w && w.type === 'withdraw' && w.network === 'MTN' && !w.ref) {
+      const ref = momo.newRef();
+      const payout = w.amount - Math.ceil((w.amount * config.game.withdrawFeePercent) / 100);
+      const claim = await run("UPDATE transactions SET ref=? WHERE id=? AND status='pending' AND ref IS NULL", [ref, w.id]);
+      if (!claim.changes) throw new HttpError(409, 'Already being processed');
+      try {
+        await momo.transfer({ ref, amount: payout, phone: w.phone, externalId: w.id, message: 'Ludo League withdrawal' });
+      } catch (e) {
+        await run('UPDATE transactions SET ref=NULL WHERE id=?', [w.id]);
+        console.error('[momo] transfer failed:', e.message);
+        throw new HttpError(502, 'MTN MoMo payout could not be started — try again');
+      }
+      return { ok: true, sent: true };
+    }
+  }
   const t = await tx(async (c) => {
     const row = await c.one('SELECT * FROM transactions WHERE id=?', [Number(ctx.params.id)]);
     if (!row || row.status !== 'pending') throw new HttpError(404, 'Pending transaction not found');

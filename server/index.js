@@ -1,7 +1,7 @@
 import http from 'node:http';
 import { config } from './config.js';
 import { initDb, dbKind } from './db.js';
-import { router } from './routes.js';
+import { router, startMomoSweeper } from './routes.js';
 import { HttpError, sendJson, readJson, serveStatic, SECURITY_HEADERS } from './http.js';
 import { parseCookies, sessionUserId, SESSION_COOKIE, clientIp } from './security.js';
 import { acceptUpgrade } from './ws.js';
@@ -77,6 +77,7 @@ server.on('upgrade', async (req, socket) => {
 });
 
 await initDb();
+startMomoSweeper();
 server.listen(config.port, config.host, () => {
   console.log(`\n  🎲 ${config.appName} running at ${config.publicUrl}`);
   console.log(`     Database: ${dbKind() === 'postgres' ? 'PostgreSQL (DATABASE_URL)' : config.dbPath}`);

@@ -88,6 +88,7 @@ const TABLES = (pg) => {
       phone        TEXT,
       status       TEXT NOT NULL DEFAULT 'completed',
       note         TEXT,
+      ref          TEXT,
       created_at   TEXT NOT NULL,
       processed_at TEXT
     )`,
@@ -146,6 +147,7 @@ async function makePg(url) {
   await pool.query("ALTER TABLE users ADD COLUMN IF NOT EXISTS full_name TEXT NOT NULL DEFAULT ''");
   await pool.query('ALTER TABLE users ADD COLUMN IF NOT EXISTS total_deposited INTEGER NOT NULL DEFAULT 0');
   await pool.query('ALTER TABLE users ADD COLUMN IF NOT EXISTS total_withdrawn INTEGER NOT NULL DEFAULT 0');
+  await pool.query('ALTER TABLE transactions ADD COLUMN IF NOT EXISTS ref TEXT');
   await pool.query('ALTER TABLE users ADD COLUMN IF NOT EXISTS avatar TEXT');
   await pool.query('ALTER TABLE users ADD COLUMN IF NOT EXISTS avatar_v INTEGER NOT NULL DEFAULT 0');
   for (const s of POST) await pool.query(s);
@@ -186,6 +188,8 @@ async function makeSqlite(file) {
     if (!cols.includes('avatar_v')) db.exec('ALTER TABLE users ADD COLUMN avatar_v INTEGER NOT NULL DEFAULT 0');
   }
   for (const s of TABLES(false)) db.exec(s);
+  const txCols = db.prepare('PRAGMA table_info(transactions)').all().map((c) => c.name);
+  if (!txCols.includes('ref')) db.exec('ALTER TABLE transactions ADD COLUMN ref TEXT');
   for (const s of POST) db.exec(s);
   const cache = new Map();
   const st = (sql) => { let s = cache.get(sql); if (!s) { s = db.prepare(sql); cache.set(sql, s); } return s; };

@@ -535,7 +535,7 @@ const MODALS = {
         <div class="field"><label>Amount (UGX = coins)</label><input class="input" name="amount" type="number" min="500" step="100" placeholder="e.g. 5000" required></div>
         <div class="field"><label>Mobile money number (MTN MoMo / Airtel Money)</label><input class="input" name="phone" type="tel" value="${esc(ctx.user.phone)}"></div>
         <p class="muted" data-fee style="margin:0;font-size:14px" hidden></p>
-        <button class="btn btn-red btn-block" type="submit" data-submit>Request deposit</button>
+        <button class="btn btn-red btn-block" type="submit" data-submit>Deposit</button>
         <p class="muted" style="font-size:13px">Your balance is updated once the Mobile Money payment is confirmed. Withdrawals hold the coins until paid out.</p>
       </form>
       <h4 class="display" style="font-size:24px;margin:16px 0 6px">Savings</h4>
@@ -569,7 +569,7 @@ const MODALS = {
       b.onclick = () => {
         type = b.dataset.type;
         el.querySelectorAll('[data-type]').forEach((x) => x.classList.toggle('active', x === b));
-        el.querySelector('[data-submit]').textContent = type === 'deposit' ? 'Request deposit' : 'Request withdrawal';
+        el.querySelector('[data-submit]').textContent = type === 'deposit' ? 'Deposit' : 'Request withdrawal';
         showFee();
       };
     });
@@ -578,7 +578,9 @@ const MODALS = {
       const f = Object.fromEntries(new FormData(e.target));
       try {
         const r = await api.post('/api/coins/request', { type, amount: Number(f.amount), phone: f.phone });
-        ctx.user = r.user; refreshChrome(); toast(r.message, 'ok', 5000); m.close();
+        ctx.user = r.user; refreshChrome(); m.close();
+        if (r.txId) waitForMomo(r.txId, r.pay);
+        else toast(r.message, 'ok', 5000);
       } catch (err) { toast(err.message, 'error'); }
     };
     const sav = el.querySelector('[data-sav]');
@@ -654,6 +656,31 @@ async function photoToJpeg(file, size = 256) {
   c.width = size; c.height = size;
   c.getContext('2d').drawImage(src, (w - side) / 2, (h - side) / 2, side, side, 0, 0, size, size);
   return c.toDataURL('image/jpeg', 0.85);
+}
+
+/** MTN MoMo deposit: the phone shows a PIN prompt; we wait here until MTN confirms (the server also checks in the background). */
+function waitForMomo(txId, pay) {
+  let stopped = false;
+  const m = modal(`<div style="text-align:center">
+      <div style="font-size:44px">📱</div>
+      <h2>Check your phone</h2>
+      <p>Approve the <b class="gold">${fmt(pay)} UGX</b> MTN MoMo request by entering your PIN.</p>
+      <p class="muted" data-st><span class="spinner" style="display:inline-block;vertical-align:middle"></span> Waiting for confirmation…</p>
+      <p class="muted" style="font-size:13px">You can close this — your balance updates by itself once MTN confirms.</p>
+      <div class="modal-actions" style="justify-content:center"><button class="btn" data-close>Close</button></div></div>`,
+  { onClose: () => { stopped = true; } });
+  const started = Date.now();
+  (async function poll() {
+    while (!stopped && Date.now() - started < 5 * 60_000) {
+      await new Promise((r) => setTimeout(r, 3000));
+      if (stopped) return;
+      try {
+        const r = await api.get(`/api/coins/transactions/${txId}`);
+        if (r.status === 'completed') { ctx.user = r.user; refreshChrome(); stopped = true; m.close(); toast('Deposit received — coins added!', 'ok', 5000); return; }
+        if (r.status !== 'pending') { stopped = true; m.close(); toast(r.note || 'The payment was not completed', 'error', 6000); return; }
+      } catch { /* retry */ }
+    }
+  })();
 }
 
 function profileModal() {

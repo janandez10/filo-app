@@ -98,3 +98,19 @@ test/     node:test suites
 ```
 
 > Real-money deposits and withdrawals are recorded as requests for manual processing. Wire up MTN MoMo / Airtel Money APIs, and check Uganda's gaming regulations, before taking real money.
+
+## MTN Mobile Money (MoMo) payments
+
+Deposits from MTN numbers use MoMo **Collection** (`requestToPay`): the player's phone shows an MTN prompt and they enter their PIN there — the app never sees it. Coins are credited only after MTN confirms (the server asks MTN for the status; a background check also runs every 10 s). MTN withdrawals use **Disbursement** (`transfer`) when an admin approves them. Airtel numbers stay on manual admin approval.
+
+Set on Render (all optional — without them everything stays manual):
+
+| Variable | Meaning |
+| --- | --- |
+| `MOMO_ENV` | `sandbox` (default) or `mtnuganda` (live) |
+| `MOMO_COLLECTION_SUB_KEY` / `_USER` / `_KEY` | Collection subscription key, API user, API key |
+| `MOMO_DISBURSEMENT_SUB_KEY` / `_USER` / `_KEY` | Same for Disbursement |
+| `MOMO_CURRENCY` | `EUR` in sandbox (default), `UGX` live |
+| `MOMO_BASE_URL` | Override (default sandbox: `https://sandbox.momodeveloper.mtn.com`, live: `https://proxy.momoapi.mtn.com`) |
+
+Sandbox keys: `node scripts/momo-sandbox-setup.mjs <primary-key> collection`. Live keys come from MTN after business onboarding.
