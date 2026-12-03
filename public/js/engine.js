@@ -186,6 +186,8 @@ export function applyMove(state, tokenIdx) {
     if (!SAFE.has(cell)) {
       for (const other of state.players) {
         if (other.color === color) continue;
+        // Two tokens of one colour on the same square form a block: a single move can't capture them.
+        if (isBlock(state, other.color, cell)) continue;
         state.tokens[other.color].forEach((op, j) => {
           if (op >= 0 && op <= LAST_TRACK && trackIndex(other.color, op) === cell) {
             state.tokens[other.color][j] = -1;
@@ -246,10 +248,18 @@ export function rollDie(rand = Math.random) {
 /* AI — also used to auto-play when a human's 20 s timer runs out.     */
 /* ------------------------------------------------------------------ */
 
+/** True when `color` has two or more tokens on main-track square `cell` (a protected block). */
+export function isBlock(state, color, cell) {
+  let n = 0;
+  for (const op of state.tokens[color]) if (op >= 0 && op <= LAST_TRACK && trackIndex(color, op) === cell) n++;
+  return n >= 2;
+}
+
 function isThreatened(state, color, p) {
   if (p < 0 || p > LAST_TRACK) return false;
   const cell = trackIndex(color, p);
   if (SAFE.has(cell)) return false;
+  if (isBlock(state, color, cell)) return false; // already part of a block
   for (const other of state.players) {
     if (other.color === color || other.out) continue;
     for (const op of state.tokens[other.color]) {
@@ -279,7 +289,7 @@ export function chooseAIMove(state) {
       for (const other of state.players) {
         if (other.color === color) continue;
         for (const op of state.tokens[other.color]) {
-          if (op >= 0 && op <= LAST_TRACK && trackIndex(other.color, op) === cell && !SAFE.has(cell)) {
+          if (op >= 0 && op <= LAST_TRACK && trackIndex(other.color, op) === cell && !SAFE.has(cell) && !isBlock(state, other.color, cell)) {
             score += 100 + op; // capturing an advanced token hurts more
           }
         }

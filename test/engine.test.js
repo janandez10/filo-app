@@ -117,3 +117,28 @@ test('sixes that are not consecutive do not lose the turn', () => {
   s.turn = 0; s.phase = 'roll'; s.dice = null;
   for (let i = 0; i < 2; i++) { const ev = applyRoll(s, 6); assert.ok(!ev.some((e) => e.type === 'threeSixes')); applyMove(s, 0); }
 });
+
+test('two tokens of one colour on a square form a block that one move cannot capture', () => {
+  // two(): players are red and yellow. Red cell 15 = red position 15; yellow position 41 is the same cell (26 + 41 = 67 → 15).
+  const mk = (yellowTokens) => {
+    const s = two();
+    s.tokens.red[0] = 15; s.tokens.red[1] = yellowTokens;   // placeholder, overwritten below
+    return s;
+  };
+  // Block: both red tokens on cell 15; yellow lands there with a 3 from position 38 (38+3 = 41).
+  let s = mk(15);
+  s.turn = 1; s.phase = 'move'; s.dice = 3; s.sixes = 0;
+  s.tokens.yellow[0] = 38;
+  const ev = applyMove(s, 0);
+  assert.ok(!ev.some((e) => e.type === 'capture'), 'a block is not captured');
+  assert.equal(s.tokens.red[0], 15);
+  assert.equal(s.tokens.red[1], 15);
+
+  // A single token on that square is still captured.
+  s = mk(-1);
+  s.turn = 1; s.phase = 'move'; s.dice = 3; s.sixes = 0;
+  s.tokens.yellow[0] = 38;
+  const ev2 = applyMove(s, 0);
+  assert.equal(ev2.filter((e) => e.type === 'capture').length, 1);
+  assert.equal(s.tokens.red[0], -1);
+});

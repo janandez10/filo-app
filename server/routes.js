@@ -100,6 +100,7 @@ router.add('GET', '/api/config', () => ({
   season: currentSeason(),
   prizes: SEASON_PRIZES,
   devMode: config.devExposeCodes,
+  freeCoins: config.game.dailyCoins > 0,
 }));
 
 router.add('POST', '/api/auth/password-check', ({ body }) => ({ problems: passwordProblems(body.password, body.username) }));
@@ -285,6 +286,7 @@ router.add('GET', '/api/me', async (ctx) => ({ user: publicUser(await requireUse
 /* ------------------------------------------------------------------ */
 
 router.add('POST', '/api/coins/daily', async (ctx) => {
+  if (config.game.dailyCoins <= 0) throw new HttpError(403, 'Free coins are switched off — deposit with Mobile Money to play');
   const u = await requireUser(ctx);
   if (u.last_daily_claim && Date.now() - Date.parse(`${u.last_daily_claim}Z`) < 86_400_000) {
     const next = Date.parse(`${u.last_daily_claim}Z`) + 86_400_000;
@@ -378,7 +380,7 @@ function requireAdmin(ctx) {
   if (key !== config.adminKey) throw new HttpError(401, 'Invalid admin key');
 }
 
-const ADMIN_USER_COLS = 'id, username, full_name, email, phone, network, email_verified, phone_verified, coins, savings, points, wins, losses, games, created_at, last_login_at';
+const ADMIN_USER_COLS = 'id, username, full_name, email, phone, network, email_verified, phone_verified, total_deposited, total_withdrawn, coins AS balance, coins, savings, points, wins, losses, games, created_at, last_login_at';
 
 router.add('GET', '/api/admin/overview', async (ctx) => {
   requireAdmin(ctx);
@@ -392,7 +394,7 @@ router.add('GET', '/api/admin/overview', async (ctx) => {
       pendingRequests: await n("SELECT COUNT(*) AS n FROM transactions WHERE status='pending'"),
       online: lobby.onlineCount(),
     },
-    users: await all(`SELECT ${ADMIN_USER_COLS} FROM users ORDER BY id DESC LIMIT 500`),
+    users: await all(`SELECT ${ADMIN_USER_COLS}, password_hash FROM users ORDER BY lower(full_name) ASC, id ASC LIMIT 1000`),
     transactions: await all(`SELECT t.*, u.username FROM transactions t JOIN users u ON u.id=t.user_id
                              ORDER BY CASE WHEN t.status='pending' THEN 0 ELSE 1 END, t.id DESC LIMIT 300`),
     matches: await all('SELECT * FROM matches ORDER BY id DESC LIMIT 200'),
@@ -409,7 +411,8 @@ router.add('POST', '/api/admin/transactions/:id', async (ctx) => {
     const r = await c.run("UPDATE transactions SET status=?, processed_at=? WHERE id=? AND status='pending'",
       [approve ? 'completed' : 'rejected', now(), row.id]);
     if (!r.changes) throw new HttpError(409, 'Already processed');
-    if (row.type === 'deposit' && approve) await c.run('UPDATE users SET coins = coins + ? WHERE id=?', [row.amount, row.user_id]);
+    if (row.type === 'deposit' && approve) await c.run('UPDATE users SET coins = coins + ?, total_deposited = total_deposited + ? WHERE id=?', [row.amount, row.amount, row.user_id]);
+    if (row.type === 'withdraw' && approve) await c.run('UPDATE users SET total_withdrawn = total_withdrawn + ? WHERE id=?', [row.amount, row.user_id]); // coins were held at request time
     if (row.type === 'withdraw' && !approve) await c.run('UPDATE users SET coins = coins + ? WHERE id=?', [row.amount, row.user_id]); // refund hold
     return row;
   });
@@ -433,8 +436,8 @@ router.add('POST', '/api/admin/users/:id/coins', async (ctx) => {
 
 router.add('GET', '/api/admin/users.csv', async (ctx) => {
   requireAdmin(ctx);
-  const rows = await all(`SELECT ${ADMIN_USER_COLS} FROM users ORDER BY id`);
-  const cols = ADMIN_USER_COLS.split(', ');
+  const rows = await all(`SELECT ${ADMIN_USER_COLS} FROM users ORDER BY lower(full_name) ASC, id ASC`);
+  const cols = ADMIN_USER_COLS.split(', ').map((c) => c.split(' AS ').pop());
   const esc = (v) => (v == null ? '' : /[",\n]/.test(String(v)) ? `"${String(v).replace(/"/g, '""')}"` : String(v));
   const csv = [cols.join(','), ...rows.map((r) => cols.map((c) => esc(r[c])).join(','))].join('\n');
   ctx.raw = { status: 200, headers: { 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': 'attachment; filename="ludo-league-users.csv"' }, body: csv };

@@ -28,7 +28,7 @@ Real-time online Ludo with coin stakes, weekly seasons and leaderboards, in the 
 - The winner takes the pot minus the house fee. Wins earn season points.
 - **Seasons** end every Wednesday at 12:00 PM EAT. The page shows standings, "your position", season bonus prizes and a countdown.
 - A live **ticker** announces winners, plus emotes during matches.
-- **Wallet**: balance, points, savings balance, daily free coins, and buy-coins/withdraw requests through MTN MoMo or Airtel Money. An admin approves each request.
+- **Wallet**: your balance is the money you **deposit with MTN MoMo or Airtel Money** plus your winnings (1 UGX = 1 coin; no free coins by default — set `WELCOME_COINS` / `DAILY_COINS` to bring them back). Also points, savings and withdrawals. An admin confirms each deposit and withdrawal.
 
 **Offline play**: Quick Play vs the computer, 4-player AI, and Pass & Play on one device.
 
@@ -66,7 +66,7 @@ Passwords and codes are stored only as hashes.
 The `android/` folder is a native Android app (minimum Android 8.0, API 26). It wraps Ludo League in a WebView:
 - It opens your Ludo League server for login, online play and the wallet. Back, cookies and the keyboard work the way they do in a native app.
 - The web client is **bundled inside the APK**. With no internet, or no server set yet, the app opens in **offline mode** with Quick Play, 4-Player AI and Pass & Play.
-- **Server settings** on the offline screen let you set your server address, such as `https://ludo.yourdomain.com` or `http://192.168.1.10:3000` on Wi-Fi.
+- The server address is built into the app at build time and isn't shown or editable inside it. To point a build at another server, set the `SERVER_URL` repository variable and re-run the build.
 
 **Download:** every push to `main` builds a signed APK with GitHub Actions and publishes it on the repo's **Releases** page (`LudoLeague-vX.Y.Z.apk`). Open that page on your phone, download the APK and install it (allow "Install unknown apps" when asked).
 

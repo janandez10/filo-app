@@ -83,7 +83,6 @@ function serverBanner() {
     <div><b>Can't reach the server</b><small>Check your internet connection, then try again.</small></div>
     <div class="acts">
       <button type="button" class="lx-mini" data-retry>Retry</button>
-      ${window.LudoApp ? '<button type="button" class="lx-mini ghost" data-server>Server</button>' : ''}
     </div>
   </div>`;
 }
@@ -134,7 +133,6 @@ function wireCommon(root, ctx) {
     }
   });
   $('[data-retry]', root)?.addEventListener('click', () => ctx.retryServer?.());
-  $('[data-server]', root)?.addEventListener('click', () => ctx.openServerSettings?.());
   const phone = $('#phone', root);
   if (phone) {
     phone.addEventListener('input', () => {
@@ -342,7 +340,7 @@ export function verifyScreen(app, ctx) {
       try {
         const { user } = await api.post('/api/auth/verify', body);
         ctx.pending = null;
-        toast('Account verified — welcome bonus added!', 'ok');
+        toast('Account verified — welcome to Ludo League!', 'ok');
         ctx.loggedIn(user);
       } catch (err2) { showErrors(app, err2); }
     });

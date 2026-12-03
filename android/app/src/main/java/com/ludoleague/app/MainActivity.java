@@ -2,7 +2,6 @@ package com.ludoleague.app;
 
 import android.annotation.SuppressLint;
 import android.app.Activity;
-import android.app.AlertDialog;
 import android.content.ActivityNotFoundException;
 import android.content.Intent;
 import android.content.SharedPreferences;
@@ -11,7 +10,6 @@ import android.graphics.Insets;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
-import android.text.InputType;
 import android.view.View;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
@@ -25,7 +23,6 @@ import android.webkit.WebResourceResponse;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
-import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.Toast;
 
@@ -48,7 +45,6 @@ public class MainActivity extends Activity {
     private static final String ASSET_HOST = "appassets.androidplatform.net";
     private static final String LOCAL_URL = "https://" + ASSET_HOST + "/index.html";
     private static final String PREFS = "ludo_league";
-    private static final String KEY_SERVER = "server_url";
     private static final String KEY_FULLSCREEN = "fullscreen";
 
     private WebView web;
@@ -157,7 +153,8 @@ public class MainActivity extends Activity {
     }
 
     private String serverUrl() {
-        String u = prefs.getString(KEY_SERVER, BuildConfig.SERVER_URL);
+        // The address is fixed at build time and never shown or editable inside the app.
+        String u = BuildConfig.SERVER_URL;
         if (u == null) return "";
         u = u.trim();
         while (u.endsWith("/")) u = u.substring(0, u.length() - 1);
@@ -254,44 +251,10 @@ public class MainActivity extends Activity {
         web.loadDataWithBaseURL(null, html, "text/html", "utf-8", null);
     }
 
-    private void showServerSettings() {
-        EditText input = new EditText(this);
-        input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
-        input.setHint("https://your-ludo-league-server.com");
-        input.setText(serverUrl());
-        int pad = (int) (20 * getResources().getDisplayMetrics().density);
-        FrameLayout box = new FrameLayout(this);
-        box.setPadding(pad, pad / 2, pad, 0);
-        box.addView(input);
-
-        new AlertDialog.Builder(this)
-                .setTitle("Server address")
-                .setMessage("Enter the address of your Ludo League server to log in and play online.")
-                .setView(box)
-                .setPositiveButton("Save", (d, w) -> {
-                    String v = input.getText().toString().trim();
-                    if (!v.isEmpty() && !v.matches("(?i)^https?://.+")) v = "https://" + v;
-                    prefs.edit().putString(KEY_SERVER, v).apply();
-                    loadStart();
-                })
-                .setNeutralButton("Default", (d, w) -> {
-                    prefs.edit().remove(KEY_SERVER).apply();
-                    loadStart();
-                })
-                .setNegativeButton("Cancel", null)
-                .show();
-    }
-
     /** Exposed to the web app as window.LudoApp. */
     private class Bridge {
         @JavascriptInterface
-        public void openSettings() { runOnUiThread(MainActivity.this::showServerSettings); }
-
-        @JavascriptInterface
         public void reconnect() { runOnUiThread(MainActivity.this::loadStart); }
-
-        @JavascriptInterface
-        public String serverUrl() { return MainActivity.this.serverUrl(); }
 
         @JavascriptInterface
         public String version() { return BuildConfig.VERSION_NAME; }

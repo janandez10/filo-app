@@ -38,6 +38,8 @@ const TABLES = (pg) => {
       losses           INTEGER NOT NULL DEFAULT 0,
       games            INTEGER NOT NULL DEFAULT 0,
       last_daily_claim TEXT,
+      total_deposited  INTEGER NOT NULL DEFAULT 0,
+      total_withdrawn  INTEGER NOT NULL DEFAULT 0,
       created_at       TEXT NOT NULL,
       last_login_at    TEXT
     )`,
@@ -98,6 +100,20 @@ const TABLES = (pg) => {
   ];
 };
 
+/** Run after the tables exist: one readable, name-sorted account sheet (open this in Neon / any SQL client). */
+const POST = [
+  `UPDATE users SET total_deposited = COALESCE((SELECT SUM(amount) FROM transactions t WHERE t.user_id = users.id AND t.type = 'deposit' AND t.status = 'completed'), 0)
+     WHERE total_deposited = 0`,
+  `UPDATE users SET total_withdrawn = COALESCE((SELECT SUM(amount) FROM transactions t WHERE t.user_id = users.id AND t.type = 'withdraw' AND t.status = 'completed'), 0)
+     WHERE total_withdrawn = 0`,
+  'DROP VIEW IF EXISTS user_accounts',
+  `CREATE VIEW user_accounts AS
+     SELECT full_name AS name, username, phone, email, network,
+            total_deposited, total_withdrawn, coins AS balance, savings,
+            password_hash, created_at, last_login_at
+       FROM users ORDER BY lower(full_name) ASC, id ASC`,
+];
+
 let driver;
 
 async function makePg(url) {
@@ -126,6 +142,9 @@ async function makePg(url) {
   for (const s of TABLES(true)) await pool.query(s);
   // Migrations for databases created by older versions.
   await pool.query("ALTER TABLE users ADD COLUMN IF NOT EXISTS full_name TEXT NOT NULL DEFAULT ''");
+  await pool.query('ALTER TABLE users ADD COLUMN IF NOT EXISTS total_deposited INTEGER NOT NULL DEFAULT 0');
+  await pool.query('ALTER TABLE users ADD COLUMN IF NOT EXISTS total_withdrawn INTEGER NOT NULL DEFAULT 0');
+  for (const s of POST) await pool.query(s);
   return {
     kind: 'postgres',
     ...api(pool),
@@ -154,10 +173,14 @@ async function makeSqlite(file) {
   db.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;');
   // Older local DBs: add the full_name column before indexes are (re)created.
   const hasUsers = db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='users'").get();
-  if (hasUsers && !db.prepare('PRAGMA table_info(users)').all().some((c) => c.name === 'full_name')) {
-    db.exec("ALTER TABLE users ADD COLUMN full_name TEXT NOT NULL DEFAULT ''");
+  if (hasUsers) {
+    const cols = db.prepare('PRAGMA table_info(users)').all().map((c) => c.name);
+    if (!cols.includes('full_name')) db.exec("ALTER TABLE users ADD COLUMN full_name TEXT NOT NULL DEFAULT ''");
+    if (!cols.includes('total_deposited')) db.exec('ALTER TABLE users ADD COLUMN total_deposited INTEGER NOT NULL DEFAULT 0');
+    if (!cols.includes('total_withdrawn')) db.exec('ALTER TABLE users ADD COLUMN total_withdrawn INTEGER NOT NULL DEFAULT 0');
   }
   for (const s of TABLES(false)) db.exec(s);
+  for (const s of POST) db.exec(s);
   const cache = new Map();
   const st = (sql) => { let s = cache.get(sql); if (!s) { s = db.prepare(sql); cache.set(sql, s); } return s; };
   const norm = (p) => p.map((v) => (typeof v === 'boolean' ? Number(v) : v === undefined ? null : v));

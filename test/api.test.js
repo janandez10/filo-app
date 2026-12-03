@@ -59,7 +59,15 @@ async function signUp(fullName, email, ph) {
   });
   assert.equal(v.status, 200, JSON.stringify(v.data));
   assert.equal(v.data.user.fullName, fullName);
-  assert.equal(v.data.user.coins, 1000);
+  assert.equal(v.data.user.coins, 0);
+  // Balance only comes from Mobile Money deposits: an admin confirms one.
+  const dep = await call('POST', '/api/coins/request', { type: 'deposit', amount: 1000, phone: ph }, v.cookie);
+  assert.equal(dep.status, 200, JSON.stringify(dep.data));
+  const txs = await call('GET', '/api/admin/overview?key=adm');
+  const pend = txs.data.transactions.find((t) => t.user_id === v.data.user.id && t.type === 'deposit' && t.status === 'pending');
+  const ok = await call('POST', `/api/admin/transactions/${pend.id}?key=adm`, { action: 'approve' });
+  assert.equal(ok.status, 200, JSON.stringify(ok.data));
+  v.data.user.coins = 1000;
   return { user: v.data.user, cookie: v.cookie };
 }
 
@@ -105,9 +113,9 @@ test('full online flow', async () => {
   const me = await call('GET', '/api/me', null, login.cookie);
   assert.equal(me.data.user.fullName, 'Jane Nandez');
 
-  // Wallet: daily coins + savings round trip.
+  // Free coins are off: the balance is only what was deposited.
   const daily = await call('POST', '/api/coins/daily', {}, a.cookie);
-  assert.equal(daily.data.user.coins, 1100);
+  assert.equal(daily.status, 403);
   const sv = await call('POST', '/api/coins/savings', { amount: 100, direction: 'in' }, a.cookie);
   assert.equal(sv.data.user.savings, 100);
   const tooMuch = await call('POST', '/api/coins/savings', { amount: 99999, direction: 'out' }, a.cookie);
@@ -153,6 +161,14 @@ test('full online flow', async () => {
   const adm = await call('GET', '/api/admin/overview?key=adm');
   assert.equal(adm.status, 200);
   assert.ok(adm.data.stats.matches >= 1);
+  // Admin table: name-sorted, with deposit/withdraw totals, balance and the hashed password column.
+  const names = adm.data.users.map((u) => u.full_name.toLowerCase());
+  assert.deepEqual(names, [...names].sort());
+  const janeRow = adm.data.users.find((u) => u.id === a.user.id);
+  assert.equal(janeRow.total_deposited, 1000);
+  assert.equal(janeRow.total_withdrawn, 0);
+  assert.equal(janeRow.phone, phone(7).replace(/^0/, '+256'));
+  assert.match(janeRow.password_hash, /^scrypt\$/);
 
   wa.ws.close();
   wb.ws.close();

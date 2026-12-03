@@ -55,9 +55,11 @@ const yesNo = (v) => (v ? '<span class="yes">✔</span>' : '<span class="no">✘
 
 const VIEWS = {
   users: {
-    cols: ['id', 'username', 'name', 'email', 'phone', 'network', 'email ✔', 'phone ✔', 'coins', 'savings', 'points', 'W/L', 'joined', 'last login', ''],
-    row: (u) => [u.id, esc(u.username), esc(u.full_name || ''), esc(u.email), esc(u.phone), esc(u.network), yesNo(u.email_verified), yesNo(u.phone_verified),
-      u.coins.toLocaleString(), u.savings.toLocaleString(), u.points, `${u.wins}/${u.losses}`, esc(u.created_at), esc(u.last_login_at || '—'),
+    cols: ['name', 'username', 'phone', 'email', 'network', 'password (hashed)', 'total deposited', 'total withdrawn', 'balance', 'savings', 'points', 'W/L', 'email ✔', 'joined', 'last login', 'id', ''],
+    row: (u) => [esc(u.full_name || ''), esc(u.username), esc(u.phone), esc(u.email), esc(u.network),
+      `<code title="One-way hash — the real password is never stored">${esc((u.password_hash || '').slice(0, 24))}…</code>`,
+      (u.total_deposited || 0).toLocaleString(), (u.total_withdrawn || 0).toLocaleString(), `<b>${u.balance.toLocaleString()}</b>`,
+      u.savings.toLocaleString(), u.points, `${u.wins}/${u.losses}`, yesNo(u.email_verified), esc(u.created_at), esc(u.last_login_at || '—'), u.id,
       `<button data-coins="${u.id}" data-name="${esc(u.username)}">± coins</button>`],
     rows: () => data.users,
   },

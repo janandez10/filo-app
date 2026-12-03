@@ -18,7 +18,6 @@ const ctx = {
   go(route) { if (location.hash !== `#/${route}`) location.hash = `#/${route}`; else render(); },
   loggedIn(user) { ctx.user = user; ctx.serverDown = false; cacheUser(user); startRealtime(); ctx.go('home'); },
   retryServer: () => retryServer(),
-  openServerSettings: () => openServerSettings(),
 };
 
 /* Last signed-in user, remembered so the offline home can greet them by name. */
@@ -197,8 +196,8 @@ function homeScreen() {
     </section>
     <nav class="bottom-nav">
       <button class="btn" data-modal="rules">Rules</button>
-      <button class="btn" data-modal="coins">Buy coins/withdraw</button>
-      <button class="btn" data-modal="earn">Earn free coins</button>
+      <button class="btn" data-modal="coins">Deposit / Withdraw</button>
+      ${ctx.config.freeCoins ? '<button class="btn" data-modal="earn">Earn free coins</button>' : ''}
       <button class="btn" data-modal="theme">Theme</button>
       <button class="btn" data-modal="contact">Contact</button>
       <button class="btn" data-modal="profile">Account</button>
@@ -236,10 +235,7 @@ function enterOfflineMode() {
 }
 
 function retryServer() {
-  if (window.LudoApp) {
-    if (!window.LudoApp.serverUrl()) return openServerSettings();
-    return window.LudoApp.reconnect();
-  }
+  if (window.LudoApp) return window.LudoApp.reconnect();
   location.hash = '';
   location.reload();
 }
@@ -274,31 +270,11 @@ function offlineHomeScreen() {
       <button class="btn" data-modal="rules">Rules</button>
       <button class="btn" data-modal="theme">Theme</button>
       <button class="btn" data-retry>Go online</button>
-      ${window.LudoApp ? '<button class="btn" data-server>Server settings</button>' : ''}
     </nav>`;
   app.querySelectorAll('[data-retry]').forEach((b) => { b.onclick = retryServer; });
-  $('[data-server]', app)?.addEventListener('click', openServerSettings);
   app.querySelectorAll('[data-offline]').forEach((b) => { b.onclick = () => startOffline(b.dataset.offline); });
   app.querySelectorAll('[data-modal]').forEach((b) => { b.onclick = () => MODALS[b.dataset.modal](); });
   return null;
-}
-
-/** Server address dialog for the app shells (Android uses its native dialog). */
-function openServerSettings() {
-  const shell = window.LudoApp;
-  if (!shell) return;
-  if (!shell.setServerUrl) return shell.openSettings();
-  const m = modal(`<h2>Server address</h2>
-    <p class="muted">Enter the address of your Ludo League server to log in and play online.</p>
-    <form data-f class="field"><input name="url" type="url" inputmode="url" placeholder="https://your-ludo-league-server.com" value="${esc(shell.serverUrl() || '')}">
-    <div class="modal-actions"><button type="button" class="btn" data-close>Cancel</button><button class="btn btn-red">Save</button></div></form>`);
-  $('[data-f]', m.el).onsubmit = (e) => {
-    e.preventDefault();
-    let v = e.target.url.value.trim();
-    if (v && !/^https?:\/\//i.test(v)) v = `https://${v}`;
-    m.close();
-    shell.setServerUrl(v);
-  };
 }
 
 /* ------------------------------------------------------------------ */
@@ -345,7 +321,7 @@ function lobbyScreen() {
             <div class="stat wide"><span class="lbl green">SAVINGS BAL</span><span style="display:flex;gap:8px;align-items:center"><b data-sav></b><button class="icon-btn" style="width:28px;height:28px" data-modal="coins" aria-label="Savings">+</button></span></div>
           </div>
         </div>
-        <button class="btn btn-red btn-block btn-hatch" data-modal="coins">Buy coins/withdraw</button>
+        <button class="btn btn-red btn-block btn-hatch" data-modal="coins">Deposit / Withdraw</button>
         <div class="panel">
           <div class="mode-row"><span class="ico">🆚</span><div><b>Knockout</b><small>1st home wins <em>1,000</em></small></div><button class="btn btn-red btn-sm" data-queue="knockout" data-stake="1000">Play</button></div>
           <div class="mode-row"><span class="ico">👥</span><div><b>Party</b><small>4 players <em>200</em></small></div><button class="btn btn-red btn-sm" data-queue="party" data-stake="200">Play</button></div>
@@ -416,7 +392,7 @@ function lobbyScreen() {
       renderTab();
     } else if (t.dataset.queue) {
       const s = Number(t.dataset.stake || myStake());
-      if (ctx.user.coins < s) return toast(`You need ${fmt(s)} coins — claim free coins or buy more`, 'error');
+      if (ctx.user.coins < s) return toast(`You need ${fmt(s)} coins — deposit with Mobile Money to play`, 'error');
       socket.send({ t: 'queue', mode: t.dataset.queue, stake: s });
     } else if (t.hasAttribute('data-cancel')) socket.send({ t: 'cancelQueue' });
     else if (t.dataset.challenge) {
@@ -444,7 +420,7 @@ function lobbyScreen() {
 function confirmPlay(p) {
   const name = p.fullName || p.username;
   const win = Math.floor(p.stake * 2 * (1 - ctx.config.houseFeePercent / 100));
-  if (ctx.user.coins < p.stake) return toast(`You need ${fmt(p.stake)} coins to play ${name} — claim free coins or buy more`, 'error');
+  if (ctx.user.coins < p.stake) return toast(`You need ${fmt(p.stake)} coins to play ${name} — deposit with Mobile Money first`, 'error');
   const m = modal(`<h2>Play ${esc(name)}?</h2>
     <p>Stake <b class="gold">${fmt(p.stake)}</b> coins each · winner takes <b class="gold">${fmt(win)}</b>.</p>
     <p class="muted">One game. ${esc(name)} has 30 seconds to accept.</p>
@@ -509,7 +485,8 @@ const MODALS = {
         <li>Three 6s in a row — you lose the turn.</li></ul>
       <h4>Capturing</h4><ul>
         <li>Land exactly on an opponent to send it back to their yard.</li>
-        <li>Start squares and ★ star squares are safe — no captures there.</li></ul>
+        <li>Start squares and ★ star squares are safe — no captures there.</li>
+        <li>Two of the same colour on one square form a block — a single move can't capture them.</li></ul>
       <h4>Finishing</h4><p>You need the exact number to reach home.</p>
       <h4>Online play</h4><ul>
         <li>Each player stakes coins. The winner takes the pot minus a ${ctx.config.houseFeePercent}% house fee.</li>
@@ -521,14 +498,15 @@ const MODALS = {
 
   coins() {
     let type = 'deposit';
-    const m = modal(`<h2>Coins</h2>
+    const m = modal(`<h2>Deposit &amp; Withdraw</h2>
+      <p class="muted">Your balance is money you deposit with MTN MoMo or Airtel Money, plus your winnings. 1 UGX = 1 coin.</p>
       <p class="muted">Balance <b class="gold">${fmt(ctx.user.coins)}</b> · Savings <b class="gold">${fmt(ctx.user.savings)}</b></p>
-      <div class="seg"><button class="active" data-type="deposit">Buy coins</button><button data-type="withdraw">Withdraw</button></div>
+      <div class="seg"><button class="active" data-type="deposit">Deposit</button><button data-type="withdraw">Withdraw</button></div>
       <form data-req novalidate>
         <div class="field"><label>Amount (UGX = coins)</label><input class="input" name="amount" type="number" min="500" step="100" placeholder="e.g. 5000" required></div>
         <div class="field"><label>Mobile money number (MTN MoMo / Airtel Money)</label><input class="input" name="phone" type="tel" value="${esc(ctx.user.phone)}"></div>
         <button class="btn btn-red btn-block" type="submit" data-submit>Request deposit</button>
-        <p class="muted" style="font-size:13px">Requests are processed by the Ludo League team. Withdrawals hold the coins until paid out.</p>
+        <p class="muted" style="font-size:13px">Your balance is updated once the Mobile Money payment is confirmed. Withdrawals hold the coins until paid out.</p>
       </form>
       <h4 class="display" style="font-size:24px;margin:16px 0 6px">Savings</h4>
       <p class="muted" style="font-size:14px;margin-top:0">Coins in savings can't be staked — keep some aside.</p>

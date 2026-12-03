@@ -51,8 +51,8 @@ export const config = {
     atSenderId: env.AT_SENDER_ID || '',
   },
   game: {
-    welcomeCoins: int(env.WELCOME_COINS, 1000),
-    dailyCoins: int(env.DAILY_COINS, 100),
+    welcomeCoins: int(env.WELCOME_COINS, 0),   // balance comes only from Mobile Money deposits and winnings
+    dailyCoins: int(env.DAILY_COINS, 0),
     houseFeePercent: int(env.HOUSE_FEE_PERCENT, 10),
     stakes: [200, 500, 1000, 2000],
     turnMs: 20_000,
