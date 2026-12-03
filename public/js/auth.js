@@ -227,7 +227,7 @@ export function loginScreen(app, ctx) {
   };
   if (finger) {
     finger.onclick = fingerLogin;
-    setTimeout(fingerLogin, 400); // ask for the fingerprint straight away
+    setTimeout(fingerLogin, document.getElementById('splash') ? 3300 : 400); // ask for the fingerprint once the launch banner is gone
   }
   form.onsubmit = (e) => {
     e.preventDefault();

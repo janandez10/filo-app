@@ -878,6 +878,16 @@ window.__llBack = () => {
   return false;
 };
 
+// Launch banner: stays at least ~2.8 s, then fades away revealing the app underneath.
+(function splash() {
+  const el = document.getElementById('splash');
+  if (!el) return;
+  const t0 = Date.now();
+  const hide = () => { el.classList.add('out'); setTimeout(() => el.remove(), 800); };
+  window.__hideSplash = () => setTimeout(hide, Math.max(0, 2800 - (Date.now() - t0)));
+  setTimeout(hide, 6000); // never leave it up if the app is slow to load
+})();
+
 (async function boot() {
   app.innerHTML = '<div style="min-height:100dvh;display:grid;place-items:center"><span class="spinner"></span></div>';
   try {
@@ -885,6 +895,7 @@ window.__llBack = () => {
   } catch {
     enterOfflineMode();
     render();
+    window.__hideSplash?.();
     return;
   }
   try {
@@ -894,4 +905,5 @@ window.__llBack = () => {
     startRealtime();
   } catch { /* not logged in */ }
   render();
+  window.__hideSplash?.();
 })();

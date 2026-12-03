@@ -13,8 +13,29 @@
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Lilita+One&family=Teko:wght@400;500;600;700&family=Rajdhani:wght@500;600;700&display=swap">
   <link rel="stylesheet" href="/css/app.css">
   <link rel="stylesheet" href="/css/auth.css">
+  <link rel="stylesheet" href="/css/splash.css">
 </head>
 <body>
+  <div id="splash" role="img" aria-label="Ludo League, brought to you by Jan Tech">
+    <div class="sp-wrap">
+      <svg class="sp-mark" viewBox="0 0 120 120" aria-hidden="true">
+        <defs>
+          <linearGradient id="spf" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#4b8bff"/><stop offset="1" stop-color="#1a3fb0"/></linearGradient>
+          <linearGradient id="spg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffe083"/><stop offset="1" stop-color="#e0a21a"/></linearGradient>
+        </defs>
+        <rect x="14" y="20" width="92" height="92" rx="22" fill="url(#spf)" stroke="#0b2a7a" stroke-width="4"/>
+        <rect x="14" y="20" width="92" height="46" rx="22" fill="#fff" opacity=".12"/>
+        <g fill="#fff"><circle cx="38" cy="44" r="8"/><circle cx="82" cy="44" r="8"/><circle cx="60" cy="66" r="8"/><circle cx="38" cy="88" r="8"/><circle cx="82" cy="88" r="8"/></g>
+        <path d="M34 22 40 6l12 11 8-14 8 14 12-11 6 16z" fill="url(#spg)" stroke="#8a6200" stroke-width="3" stroke-linejoin="round"/>
+        <circle cx="60" cy="12" r="3.4" fill="#fff" opacity=".9"/>
+      </svg>
+      <h1 class="sp-title">Ludo <b>League</b></h1>
+      <div class="sp-rule"><i></i><span>brought to you by</span><i></i></div>
+      <p class="sp-by">Jan Tech</p>
+      <p class="sp-tag">Play · Stake · Win</p>
+    </div>
+    <div class="sp-bar"></div>
+  </div>
   <div id="ticker" class="ticker" hidden><div class="ticker-track"><span id="ticker-text"></span></div></div>
   <main id="app" aria-live="polite"></main>
   <div id="modal-root"></div>
