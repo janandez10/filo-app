@@ -180,3 +180,19 @@ test('deposit fee is added on top of the amount', async () => {
   assert.equal(cfg.data.depositFeePercent, 0);
   assert.equal(cfg.data.withdrawFeePercent, 0);
 });
+
+test('party table of 3 starts when three players join', async () => {
+  const ps = [];
+  for (const [i, n] of ['Ann One', 'Ben Two', 'Cy Three'].entries()) ps.push(await signUp(n, `party${i}${uniq}@example.com`, phone([4, 6, 8][i])));
+  const ws = [];
+  for (const p of ps) { const w = await openWs(p.cookie); await w.next((m) => m.t === 'hello'); ws.push(w); }
+  ws[0].send({ t: 'queue', mode: 'party', stake: 200, players: 3 });
+  const q = await ws[0].next((m) => m.t === 'queued');
+  assert.equal(q.size, 3);
+  ws[1].send({ t: 'queue', mode: 'party', stake: 200, players: 3 });
+  ws[2].send({ t: 'queue', mode: 'party', stake: 200, players: 3 });
+  const m = await ws[2].next((x) => x.t === 'match');
+  assert.equal(m.room.players.length, 3);
+  assert.equal(m.room.pot, 600);
+  for (const w of ws) w.ws.close();
+});

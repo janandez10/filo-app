@@ -464,3 +464,5 @@ body.in-game .board-wrap { width: min(calc(100dvh - 64px), calc(100vw - 12px)); 
   .player-row .pr-stake { font-size: 18px; }
   .player-row .free, .player-row .busy { min-width: 0; font-size: 17px; }
 }
+.party-btns{display:flex;gap:6px;margin-left:auto}
+.party-btns .btn{min-width:38px;padding-left:0;padding-right:0}

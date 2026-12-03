@@ -3,7 +3,7 @@
  *
  * Client → server:
  *   {t:'setStake', stake}  — the stake you are open to play for (shown next to your name in the lobby)
- *   {t:'queue', mode:'quick'|'party'|'knockout', stake} {t:'cancelQueue'}
+ *   {t:'queue', mode:'quick'|'party'|'knockout', stake, players?:2|3|4 (party)} {t:'cancelQueue'}
  *   {t:'challenge', to:userId}  — played at the opponent's stake   {t:'challengeReply', id, accept}
  *   {t:'roll'}  {t:'move', token}  {t:'leave'}  {t:'emote', e}
  * Server → client:
@@ -20,7 +20,7 @@ import {
 
 const MODES = {
   quick: { size: 2, bestOf: 1, label: 'Quick Play' },
-  party: { size: 4, bestOf: 1, label: 'Party' },
+  party: { size: 4, bestOf: 1, label: 'Party' }, // table of 2, 3 or 4 chosen at queue time
   knockout: { size: 2, bestOf: 1, label: 'Knockout', target: 1 }, // first token home wins
 };
 const EMOTES = ['😀', '😂', '😎', '😡', '😭', '👍', '🔥', '🎲', 'GG'];
@@ -365,7 +365,7 @@ class Lobby {
     }
     switch (msg.t) {
       case 'setStake': return this.setStake(userId, Number(msg.stake));
-      case 'queue': return this.enqueue(userId, msg.mode, Number(msg.stake));
+      case 'queue': return this.enqueue(userId, msg.mode, Number(msg.stake), msg.players);
       case 'cancelQueue': this.leaveQueue(userId); return this.sendTo(userId, { t: 'unqueued' });
       case 'challenge': return this.challenge(userId, Number(msg.to));
       case 'challengeReply': return this.reply(userId, msg.id, !!msg.accept);
@@ -392,24 +392,26 @@ class Lobby {
     return null;
   }
 
-  async enqueue(userId, mode, stake) {
+  async enqueue(userId, mode, stake, players) {
     if (!MODES[mode] || !this.validStake(stake)) return this.sendTo(userId, { t: 'error', msg: 'Invalid match type' });
     const err = await this.canPlay(userId, stake);
     if (err) return this.sendTo(userId, { t: 'error', msg: err });
     if (!this.isOnline(userId) || this.userRoom.has(userId)) return;
     this.leaveQueue(userId);
-    const key = `${mode}:${stake}`;
+    // Party: the player picks a table of 2, 3 or 4; it starts as soon as that many have joined.
+    const size = mode === 'party' ? Math.min(4, Math.max(2, Math.floor(Number(players)) || 4)) : MODES[mode].size;
+    const key = `${mode}${size}:${stake}`;
     const list = this.queues.get(key) || [];
     list.push(userId);
     this.queues.set(key, list);
     this.userQueue.set(userId, key);
-    this.sendTo(userId, { t: 'queued', mode, stake, waiting: list.length, size: MODES[mode].size });
-    if (list.length >= MODES[mode].size) {
-      const ids = list.splice(0, MODES[mode].size);
+    this.sendTo(userId, { t: 'queued', mode, stake, waiting: list.length, size });
+    if (list.length >= size) {
+      const ids = list.splice(0, size);
       ids.forEach((id) => this.userQueue.delete(id));
       await this.startRoom(mode, stake, ids);
     } else {
-      list.forEach((id) => this.sendTo(id, { t: 'queued', mode, stake, waiting: list.length, size: MODES[mode].size }));
+      list.forEach((id) => this.sendTo(id, { t: 'queued', mode, stake, waiting: list.length, size }));
     }
     this.presenceSoon();
   }

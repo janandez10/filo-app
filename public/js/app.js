@@ -78,7 +78,7 @@ function startRealtime() {
     ctx.presence = m.presence;
     if (m.stake) ctx.myStake = m.stake;
     m.ticker.forEach((t) => pushTicker(t.text));
-    if (!m.ticker.length) pushTicker(`Season ends ${new Date(m.season.endsAt).toLocaleString('en-GB', { weekday: 'long', hour: '2-digit', minute: '2-digit' })} — climb the standings for UGX prizes!`);
+    if (!m.ticker.length) pushTicker('Welcome to Ludo League — pick a player or open a Party table!');
     refreshChrome();
   });
   socket.on('me', (m) => { ctx.user = m.me; refreshChrome(); });
@@ -163,7 +163,6 @@ function wireTopbar() {
 /* Home (Matatu League layout)                                         */
 /* ------------------------------------------------------------------ */
 function homeScreen() {
-  const ends = ctx.config.season.endsAt;
   app.innerHTML = `${topbar()}
     <section class="home-grid">
       <div class="card panel is-button" data-online role="button" tabindex="0">
@@ -172,9 +171,7 @@ function homeScreen() {
         <h2>Play Online</h2>
         <p>Real players — live coin stakes</p>
         <div class="card-foot">
-          <div><div class="muted" style="font-size:13px;letter-spacing:.08em">SEASON ENDS IN</div>
-            <div class="countdown" data-countdown>${countdown(ends - Date.now())}</div>
-            <div class="muted" style="font-size:13px">ENDS ${esc(new Date(ends).toLocaleString('en-GB', { weekday: 'long', hour: '2-digit', minute: '2-digit', timeZone: 'Africa/Kampala' }).toUpperCase())} EAT</div></div>
+          <div class="muted" style="font-size:14px">Stake coins · winner takes the pot</div>
           <button class="btn btn-red" data-online>Play now</button>
         </div>
       </div>
@@ -207,9 +204,7 @@ function homeScreen() {
   app.querySelectorAll('[data-soon]').forEach((b) => { b.onclick = () => toast(`${b.dataset.soon} are coming soon`); });
   app.querySelectorAll('[data-offline]').forEach((b) => { b.onclick = () => startOffline(b.dataset.offline); });
   app.querySelectorAll('[data-modal]').forEach((b) => { b.onclick = () => MODALS[b.dataset.modal](); });
-  const cd = $('[data-countdown]', app);
-  const iv = setInterval(() => { cd.textContent = countdown(ends - Date.now()); }, 1000);
-  return () => clearInterval(iv);
+  return () => {};
 }
 
 /* ------------------------------------------------------------------ */
@@ -284,7 +279,6 @@ function lobbyScreen() {
   let filter = 'all';        // 'all' or a stake amount
   let tab = 'players';
   let board = null;
-  const prizes = ctx.config.prizes;
   const myStake = () => ctx.myStake || ctx.config.stakes[0];
   const initial = (n) => esc((n || '?').trim()[0].toUpperCase());
   app.innerHTML = `
@@ -294,13 +288,6 @@ function lobbyScreen() {
           <div class="ptitle"><span>Standings</span><span class="gold" data-mypos></span></div>
           <table class="table"><thead><tr><th>Position</th><th>Player</th><th class="num">Points</th></tr></thead><tbody data-around><tr><td colspan="3" class="empty">Loading…</td></tr></tbody></table>
         </div>
-        <div class="chain"></div>
-        <div class="panel">
-          <div class="ptitle"><span>Season bonuses</span><span class="gold" data-cd></span></div>
-          <table class="table prize"><thead><tr><th>Rank</th><th class="num">Prize (UGX)</th></tr></thead>
-          <tbody>${prizes.map((p) => `<tr class="prize-row"><td>${esc(p.rank)}</td><td class="num">${fmt(p.prize)}</td></tr>`).join('')}</tbody></table>
-        </div>
-        <p class="muted" style="text-align:center;margin:0;font-size:14px">Get more points to rank high</p>
         <button class="btn btn-block" data-back>Back to lobby</button>
       </div>
 
@@ -324,7 +311,8 @@ function lobbyScreen() {
         <button class="btn btn-red btn-block btn-hatch" data-modal="coins">Deposit / Withdraw</button>
         <div class="panel">
           <div class="mode-row"><span class="ico">🆚</span><div><b>Knockout</b><small>1st home wins <em>1,000</em></small></div><button class="btn btn-red btn-sm" data-queue="knockout" data-stake="1000">Play</button></div>
-          <div class="mode-row"><span class="ico">👥</span><div><b>Party</b><small>4 players <em>200</em></small></div><button class="btn btn-red btn-sm" data-queue="party" data-stake="200">Play</button></div>
+          <div class="mode-row party"><span class="ico">👥</span><div><b>Party</b><small>2, 3 or 4 players <em>${fmt(myStake())}</em></small></div>
+            <span class="party-btns">${[2, 3, 4].map((n) => `<button class="btn btn-red btn-sm" data-queue="party" data-players="${n}" ${ctx.queued ? 'disabled' : ''}>${n}</button>`).join('')}</span></div>
         </div>
         <div class="panel tourney"><b>🏆 Tournaments</b><span class="badge-soon">Soon</span></div>
       </div>
@@ -352,7 +340,7 @@ function lobbyScreen() {
             <span class="${free ? 'free' : 'busy'}">${free ? 'PLAY' : p.status === 'playing' ? 'PLAYING' : 'SEARCHING'}</span>
           </button>`;
         }).join('') : `<div class="empty">${others.length ? `Nobody online at ${fmt(filter)} coins right now.<br>Tap <b>All</b> to see everyone.` : 'No other players online right now.<br>Tap <b>Find match</b> and we\'ll pair you as soon as someone joins.'}</div>`}</div>
-        ${ctx.queued ? `<div class="searching"><span class="spinner"></span><span>Searching · ${fmt(ctx.queued.stake)} coins (${ctx.queued.waiting}/${ctx.queued.size})…</span><button class="btn btn-sm" style="margin-left:auto" data-cancel>Cancel</button></div>` : ''}
+        ${ctx.queued ? `<div class="searching"><span class="spinner"></span><span>Waiting for players · ${fmt(ctx.queued.stake)} coins (${ctx.queued.waiting}/${ctx.queued.size})…</span><button class="btn btn-sm" style="margin-left:auto" data-cancel>Cancel</button></div>` : ''}
         <div class="players-foot">
           <button class="btn btn-red" data-queue="quick" ${ctx.queued ? 'disabled' : ''}>Find match · ${fmt(myStake())}</button>
           <span style="display:flex;gap:8px"><span class="chip chip-green"><span class="dot"></span>${fmt(ctx.presence.online)} ONLINE</span><span class="chip chip-red"><span class="dot"></span>${fmt(ctx.presence.playing)} PLAYING</span></span>
@@ -393,7 +381,7 @@ function lobbyScreen() {
     } else if (t.dataset.queue) {
       const s = Number(t.dataset.stake || myStake());
       if (ctx.user.coins < s) return toast(`You need ${fmt(s)} coins — deposit with Mobile Money to play`, 'error');
-      socket.send({ t: 'queue', mode: t.dataset.queue, stake: s });
+      socket.send({ t: 'queue', mode: t.dataset.queue, stake: s, players: Number(t.dataset.players) || undefined });
     } else if (t.hasAttribute('data-cancel')) socket.send({ t: 'cancelQueue' });
     else if (t.dataset.challenge) {
       const p = ctx.presence.players.find((x) => x.id === Number(t.dataset.challenge));
@@ -402,15 +390,11 @@ function lobbyScreen() {
     else if (t.dataset.modal) MODALS[t.dataset.modal]();
   }
 
-  const cd = $('[data-cd]', app);
-  const tickCd = () => { cd.textContent = `${countdown(ctx.config.season.endsAt - Date.now())} LEFT`; };
-  tickCd();
-  const iv = setInterval(tickCd, 1000);
   const boardIv = setInterval(loadBoard, 30_000);
   const refresher = () => { if (ctx.route === 'online') { renderSide(); if (tab === 'players') renderTab(); } };
   chromeRefreshers.push(refresher);
   return () => {
-    clearInterval(iv); clearInterval(boardIv);
+    clearInterval(boardIv);
     app.removeEventListener('click', onClick);
     chromeRefreshers = chromeRefreshers.filter((f) => f !== refresher);
   };
@@ -490,9 +474,9 @@ const MODALS = {
       <h4>Finishing</h4><p>You need the exact number to reach home.</p>
       <h4>Online play</h4><ul>
         <li>Each player stakes coins. The winner takes the pot minus a ${ctx.config.houseFeePercent}% house fee.</li>
-        <li><b>Play online</b>: pick a player from the list and play one game at their stake. <b>Knockout</b>: the first player to get one token home wins. <b>Party</b>: four players, winner takes all.</li>
+        <li><b>Play online</b>: pick a player from the list and play one game at their stake. <b>Knockout</b>: the first player to get one token home wins. <b>Party</b>: pick a table of 2, 3 or 4 players; it starts when full and the winner takes all.</li>
         <li>Wins earn season points (10 + stake/100). Losses still earn 1 point.</li>
-        <li>Seasons end every Wednesday at 12:00 PM EAT. Top 50 share the season bonuses.</li></ul>
+</ul>
       </div>`);
   },
 
