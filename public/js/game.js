@@ -86,13 +86,21 @@ export class GameView {
     left.innerHTML = '';
     right.innerHTML = '';
     this.cards.clear();
-    const sideOf = { blue: left, red: left, yellow: right, green: right };
-    const order = ['blue', 'red', 'yellow', 'green'];
-    const players = [...state.players].sort((a, b) => order.indexOf(a.color) - order.indexOf(b.color));
+    // Screen positions follow the board rotation: my colour is bottom-left, then clockwise
+    // top-left, top-right, bottom-right. Left column = top-left over bottom-left (me).
+    const order = ['red', 'blue', 'yellow', 'green'];
+    const mine1 = this.c.myColors.size === 1 ? [...this.c.myColors][0] : 'red';
+    const rel = (c) => (order.indexOf(c) - order.indexOf(mine1) + 4) % 4;
+    const sideOf = {};
+    for (const p of state.players) sideOf[p.color] = rel(p.color) <= 1 ? left : right;
+    const slot = { 1: 0, 0: 1, 2: 2, 3: 3 };
+    const fixed = ['blue', 'red', 'yellow', 'green'];
+    const players = [...state.players].sort((a, b) => slot[rel(a.color)] - slot[rel(b.color)]);
     for (const p of players) {
       const card = document.createElement('div');
       card.className = 'pcard';
       card.dataset.color = p.color;
+      card.dataset.pos = ['bl', 'tl', 'tr', 'br'][rel(p.color)];
       card.style.setProperty('--pc', HEX[p.color]);
       const mine = this.isMine(p.color);
       const team = teamById(p.team);
@@ -131,7 +139,7 @@ export class GameView {
       };
       right.append(em);
     }
-    this.cardKey = players.map((p) => p.color).join();
+    this.cardKey = [...state.players].sort((a, b) => fixed.indexOf(a.color) - fixed.indexOf(b.color)).map((p) => p.color).join();
   }
 
   /** Queue an update (state + events); returns a promise resolved after animation. */

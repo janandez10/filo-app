@@ -318,10 +318,6 @@ function lobbyScreen() {
   app.innerHTML = `
     <section class="lobby">
       <div class="lobby-col col-left">
-        <div class="panel">
-          <div class="ptitle"><span>Standings</span><span class="gold" data-mypos></span></div>
-          <table class="table"><thead><tr><th>Position</th><th>Player</th><th class="num">Points</th></tr></thead><tbody data-around><tr><td colspan="3" class="empty">Loading…</td></tr></tbody></table>
-        </div>
         <button class="btn btn-block" data-back>Back to lobby</button>
       </div>
 
@@ -405,10 +401,6 @@ function lobbyScreen() {
     $('[data-bal]', app).textContent = fmt(ctx.user.coins);
     $('[data-pts]', app).textContent = fmt(board?.me?.points ?? 0);
     $('[data-sav]', app).textContent = fmt(ctx.user.savings);
-    if (board) {
-      $('[data-mypos]', app).textContent = board.me ? `YOUR POSITION #${board.me.rank}` : '';
-      $('[data-around]', app).innerHTML = board.around.map((r) => `<tr class="${r.id === ctx.user.id ? 'me' : ''}"><td>#${r.rank}</td><td>${r.id === ctx.user.id ? 'YOU' : esc((r.fullName || r.username).toUpperCase())}</td><td class="num">${fmt(r.points)}</td></tr>`).join('') || '<tr><td colspan="3" class="empty">—</td></tr>';
-    }
   };
 
   const loadBoard = () => api.get('/api/leaderboard').then((b) => { board = b; renderSide(); if (tab === 'top') renderTab(); }).catch(() => {});

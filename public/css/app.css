@@ -441,10 +441,10 @@ body.in-game .board-wrap { width: min(calc(100dvh - 64px), calc(100vw - 12px)); 
   }
   body.in-game .side { display: contents; }
   body.in-game .pcard { margin: 0 8px; grid-template-columns: 46px 1fr 50px; gap: 8px; padding: 6px 8px; align-self: stretch; }
-  body.in-game .pcard[data-color="blue"] { grid-area: tl; }
-  body.in-game .pcard[data-color="yellow"] { grid-area: tr; }
-  body.in-game .pcard[data-color="red"] { grid-area: bl; }
-  body.in-game .pcard[data-color="green"] { grid-area: br; }
+  body.in-game .pcard[data-pos="tl"] { grid-area: tl; }
+  body.in-game .pcard[data-pos="tr"] { grid-area: tr; }
+  body.in-game .pcard[data-pos="bl"] { grid-area: bl; }
+  body.in-game .pcard[data-pos="br"] { grid-area: br; }
   body.in-game .pcard .pav { width: 46px; height: 46px; }
   body.in-game .pcard .pname { font-size: 15px; padding-right: 0; letter-spacing: -.01em; }
   body.in-game .pcard .pmeta { font-size: 12px; }
