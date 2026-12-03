@@ -54,6 +54,8 @@ export const config = {
     welcomeCoins: int(env.WELCOME_COINS, 0),   // balance comes only from Mobile Money deposits and winnings
     dailyCoins: int(env.DAILY_COINS, 0),
     houseFeePercent: int(env.HOUSE_FEE_PERCENT, 10),
+    // Mobile Money provider fee on deposits. It is added on top, so the player's balance gets the full amount they chose.
+    depositFeePercent: Math.max(0, Number(env.DEPOSIT_FEE_PERCENT) || 0),
     stakes: [200, 500, 1000, 2000],
     turnMs: 20_000,
   },

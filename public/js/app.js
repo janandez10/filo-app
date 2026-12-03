@@ -505,6 +505,7 @@ const MODALS = {
       <form data-req novalidate>
         <div class="field"><label>Amount (UGX = coins)</label><input class="input" name="amount" type="number" min="500" step="100" placeholder="e.g. 5000" required></div>
         <div class="field"><label>Mobile money number (MTN MoMo / Airtel Money)</label><input class="input" name="phone" type="tel" value="${esc(ctx.user.phone)}"></div>
+        <p class="muted" data-fee style="margin:0;font-size:14px" hidden></p>
         <button class="btn btn-red btn-block" type="submit" data-submit>Request deposit</button>
         <p class="muted" style="font-size:13px">Your balance is updated once the Mobile Money payment is confirmed. Withdrawals hold the coins until paid out.</p>
       </form>
@@ -517,11 +518,23 @@ const MODALS = {
       </form>
       <div class="tx-list" data-tx><div class="muted">Loading history…</div></div>`);
     const el = m.el;
+    // Shows what the player pays when the Mobile Money fee is added on top of the amount they want.
+    const feePct = ctx.config.depositFeePercent || 0;
+    const showFee = () => {
+      const box = el.querySelector('[data-fee]');
+      const amt = Math.floor(Number(el.querySelector('[data-req] [name=amount]').value));
+      if (type !== 'deposit' || !feePct || !(amt >= 500)) { box.hidden = true; return; }
+      const fee = Math.ceil((amt * feePct) / 100);
+      box.hidden = false;
+      box.innerHTML = `You pay <b class="gold">${fmt(amt + fee)}</b> UGX (includes ${fmt(fee)} Mobile Money fee) · you get <b class="gold">${fmt(amt)}</b> coins`;
+    };
+    el.querySelector('[data-req] [name=amount]').addEventListener('input', showFee);
     el.querySelectorAll('[data-type]').forEach((b) => {
       b.onclick = () => {
         type = b.dataset.type;
         el.querySelectorAll('[data-type]').forEach((x) => x.classList.toggle('active', x === b));
         el.querySelector('[data-submit]').textContent = type === 'deposit' ? 'Request deposit' : 'Request withdrawal';
+        showFee();
       };
     });
     el.querySelector('[data-req]').onsubmit = async (e) => {

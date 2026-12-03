@@ -101,6 +101,7 @@ router.add('GET', '/api/config', () => ({
   prizes: SEASON_PRIZES,
   devMode: config.devExposeCodes,
   freeCoins: config.game.dailyCoins > 0,
+  depositFeePercent: config.game.depositFeePercent,
 }));
 
 router.add('POST', '/api/auth/password-check', ({ body }) => ({ problems: passwordProblems(body.password, body.username) }));
@@ -330,16 +331,22 @@ router.add('POST', '/api/coins/request', async (ctx) => {
   const phone = parseUgPhone(String(ctx.body.phone || u.phone));
   if (phone.error) throw new HttpError(400, phone.error);
   if (type === 'withdraw' && lobby.isBusy(u.id)) throw new HttpError(409, 'Finish your current match first');
+  // Deposits: the provider's fee is added on top, so the balance gets the full amount chosen.
+  const fee = type === 'deposit' ? Math.ceil((amount * config.game.depositFeePercent) / 100) : 0;
+  const pay = amount + fee;
   await tx(async (c) => {
     if (type === 'withdraw') {
       const r = await c.run('UPDATE users SET coins = coins - ? WHERE id=? AND coins >= ?', [amount, u.id, amount]); // held until processed
       if (!r.changes) throw new HttpError(400, 'Not enough coins');
     }
     await c.run("INSERT INTO transactions (user_id, type, amount, network, phone, status, note, created_at) VALUES (?,?,?,?,?, 'pending', ?, ?)",
-      [u.id, type, amount, phone.network, phone.e164, `${phone.network} ${type} request`, now()]);
+      [u.id, type, amount, phone.network, phone.e164,
+        fee ? `${phone.network} deposit · pay ${pay.toLocaleString()} UGX (includes ${fee.toLocaleString()} fee) → credits ${amount.toLocaleString()}` : `${phone.network} ${type} request`, now()]);
   });
   lobby.refreshUser(u.id);
-  return { user: publicUser(await getUser(u.id)), message: `${type === 'withdraw' ? 'Withdrawal' : 'Deposit'} request received. You'll be notified once it is processed.` };
+  return { user: publicUser(await getUser(u.id)), message: type === 'deposit' && fee
+      ? `Deposit request received. Send ${pay.toLocaleString()} UGX (includes a ${fee.toLocaleString()} fee) — you'll get ${amount.toLocaleString()} coins once it is confirmed.`
+      : `${type === 'withdraw' ? 'Withdrawal' : 'Deposit'} request received. You'll be notified once it is processed.` };
 });
 
 router.add('GET', '/api/coins/transactions', async (ctx) => {
