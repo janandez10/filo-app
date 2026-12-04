@@ -421,7 +421,7 @@ body.in-game .board-wrap { width: min(calc(100dvh - 64px), calc(100vw - 12px)); 
   body.in-game .game-bar { padding: 6px 8px; }
   body.in-game .game-stage { gap: 8px; }
   body.in-game .side { padding: 0 8px; gap: 8px; }
-  body.in-game .board-wrap { width: 100vw; max-width: calc(100dvh - 210px); min-width: 0; grid-row: 2; }
+  body.in-game .board-wrap { width: 100%; max-width: calc(100dvh - 210px); min-width: 0; grid-row: 2; }
 }
 
 /* Badge fills the avatar frame */
@@ -452,7 +452,7 @@ body.in-game .board-wrap { width: min(calc(100dvh - 64px), calc(100vw - 12px)); 
   body.in-game .pcard .dice-slot, body.in-game .pcard.active .dice-slot { grid-column: 3; grid-row: 1; min-height: 0; flex-direction: column; gap: 2px; }
   body.in-game .pcard .dice-btn { transform: scale(.76); margin: -7px; }
   body.in-game .pcard .hint { font-size: 10px; white-space: nowrap; }
-  body.in-game .board-wrap { grid-area: board; width: 100vw; max-width: calc(100dvh - 230px); justify-self: center; }
+  body.in-game .board-wrap { grid-area: board; width: 100%; max-width: calc(100dvh - 230px); justify-self: center; }
   body.in-game .emotes { grid-area: em; }
 }
 
@@ -584,3 +584,21 @@ body {
 @media (max-width: 420px) { .nav-it { font-size: 10.5px; } .nav-it i { width: 24px; height: 24px; } .bottom-nav { padding: 6px 4px; } }
 .home-offline > :first-child { grid-column: auto !important; }
 body { background-attachment: fixed; }
+
+/* Keep the whole board on screen: grid tracks may shrink below their content. */
+.game, .game-stage { max-width: 100vw; min-width: 0; }
+.game-stage > * { min-width: 0; }
+.side, .pcard { min-width: 0; }
+.board-wrap { max-width: 100%; }
+@media (orientation: portrait), (max-width: 760px) {
+  .game-stage { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+  .pcard { grid-template-columns: 44px minmax(0, 1fr); gap: 8px; }
+  .pcard .pav { width: 44px; height: 44px; }
+  .pcard .pname { font-size: 17px; padding-right: 30px; }
+  .pcard .secs { font-size: 18px; right: 6px; }
+  .pcard .dice-slot { gap: 8px; }
+}
+body.in-game .game { overflow-x: hidden; }
+body.in-game .game-stage { width: 100%; }
+.game { grid-template-columns: minmax(0, 1fr); }
+.game-stage { width: 100%; }
