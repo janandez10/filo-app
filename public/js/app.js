@@ -515,11 +515,14 @@ const MODALS = {
         <li>You have <b>20 seconds</b> per turn. If time runs out, your turn is auto-played. Three timeouts in a row forfeit an online match.</li>
         <li>Roll a <b>6</b> to bring a token out onto your start square.</li>
         <li>Rolling a 6, capturing a token, or getting a token home earns another roll.</li>
-        <li>Three 6s in a row — you lose the turn.</li></ul>
-      <h4>Capturing</h4><ul>
-        <li>Land exactly on an opponent to send it back to their yard.</li>
-        <li>No square is safe — you can capture anywhere, even on a start square.</li>
-        <li>Two of the same colour on one square form a block — a single move can't capture them.</li></ul>
+        <li>Four 6s in a row — you lose the turn.</li></ul>
+      <h4>Capturing &amp; jail</h4><ul>
+        <li>Land exactly on an opponent to capture it. No square is safe — even a start square.</li>
+        <li>A captured token goes to <b>jail</b> (the small barred square by its yard). Roll a <b>6</b> to free it back into the yard, then another <b>6</b> to bring it out.</li></ul>
+      <h4>Blocks</h4><ul>
+        <li>Two or three tokens of one colour on a square form a block. Nobody can land on it or move past it by luck alone.</li>
+        <li>To land on or pass a block of <b>2</b> you need two 6s in a row, then your move (6,6 + any number). For a block of <b>3</b> you need three 6s in a row.</li>
+        <li>Landing on a block with enough 6s captures every token in it at once.</li></ul>
       <h4>Finishing</h4><p>You need the exact number to reach home.</p>
       <h4>Online play</h4><ul>
         <li>Each player stakes coins. The winner takes the pot minus a ${ctx.config.houseFeePercent}% house fee.</li>

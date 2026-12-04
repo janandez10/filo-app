@@ -1,5 +1,5 @@
 import {
-  TRACK, HOME_COLUMN, YARD_ORIGIN, START, STARS, COLORS, tokenCoord,
+  TRACK, HOME_COLUMN, YARD_ORIGIN, START, STARS, COLORS, tokenCoord, JAIL,
 } from './engine.js';
 import { sleep } from './ui.js';
 
@@ -27,6 +27,10 @@ export function boardSVG() {
     s += `<rect x="${c0}" y="${r0}" width="6" height="6" fill="${HEX[color]}"/>`;
     s += `<rect x="${c0 + 0.12}" y="${r0 + 0.12}" width="5.76" height="5.76" fill="none" stroke="rgba(0,0,0,0.18)" stroke-width="0.06" rx="0.3"/>`;
     s += `<rect x="${c0 + 1}" y="${r0 + 1}" width="4" height="4" rx="0.45" fill="#fff" stroke="rgba(0,0,0,0.12)" stroke-width="0.05"/>`;
+    // Jail: a small barred strip on the yard's outer edge.
+    const [jr, jc] = tokenCoord(color, JAIL, 0);
+    s += `<rect x="${jc + 0.02}" y="${jr + 0.05}" width="3.96" height="0.95" rx="0.14" fill="#1b1b1f" stroke="#000" stroke-width="0.04"/>`;
+    for (let k = 0; k < 4; k++) for (const o of [0.2, 0.5, 0.8]) s += `<rect x="${jc + k + o - 0.02}" y="${jr + 0.1}" width="0.04" height="0.85" fill="rgba(255,255,255,0.25)"/>`;
     for (let i = 0; i < 4; i++) {
       const [r, c] = tokenCoord(color, -1, i);
       s += `<circle cx="${c + 0.5}" cy="${r + 0.5}" r="0.52" fill="${LIGHT[color]}" stroke="${HEX[color]}" stroke-width="0.07"/>`;
@@ -118,7 +122,7 @@ export class BoardView {
       list.forEach(({ color, i, coord, pos }, k) => {
         const el = this.tokenEl(color, i);
         el.classList.remove('hop');
-        if (list.length === 1) this.place(el, coord, pos === 56 ? 0.62 : 1);
+        if (list.length === 1) this.place(el, coord, pos === 56 ? 0.62 : pos === JAIL ? 0.8 : 1);
         else {
           const offs = [[-0.18, -0.18], [0.18, 0.18], [0.18, -0.18], [-0.18, 0.18], [0, 0]];
           const [dy, dx] = offs[k % offs.length];
@@ -147,7 +151,7 @@ export class BoardView {
   async animateMove({ color, token, from, to }) {
     const el = this.tokenEl(color, token);
     el.style.zIndex = 6;
-    const steps = from < 0 ? [0] : Array.from({ length: to - from }, (_, k) => from + k + 1);
+    const steps = from === JAIL ? [-1] : from < 0 ? [0] : Array.from({ length: to - from }, (_, k) => from + k + 1);
     for (const p of steps) {
       this.place(el, tokenCoord(color, p, token), p === 56 ? 0.62 : 1.12);
       el.classList.add('hop');
@@ -160,7 +164,7 @@ export class BoardView {
   async animateCapture({ color, token }) {
     const el = this.tokenEl(color, token);
     el.style.transition = 'left .45s ease-in, top .45s ease-in';
-    this.place(el, tokenCoord(color, -1, token));
+    this.place(el, tokenCoord(color, JAIL, token), 0.8);
     await sleep(480);
     el.style.transition = '';
   }
