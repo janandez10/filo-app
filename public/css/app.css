@@ -602,3 +602,15 @@ body.in-game .game { overflow-x: hidden; }
 body.in-game .game-stage { width: 100%; }
 .game { grid-template-columns: minmax(0, 1fr); }
 .game-stage { width: 100%; }
+
+/* Profile photos are round everywhere */
+.pcard:not(.has-badge) .pav .face { border-radius: 50%; inset: 5px; }
+.pcard .pav .face .av-img { border-radius: 50%; }
+.hdr-ava, .hdr-ava .av-img { border-radius: 50%; }
+.pr-ava, .pr-ava .av-img, .pc-ava, .pc-ava .av-img { border-radius: 50%; }
+/* home header: keep the name readable */
+.hdr-txt { flex: 1; }
+.hdr-txt small { white-space: nowrap; }
+.hdr-ava { width: 50px; height: 50px; }
+@media (max-width: 420px) { .chip-coin, .chip-cup { font-size: 15px; padding: 5px 8px; gap: 4px; } .coin { width: 18px; height: 18px; } .chip-cup svg { width: 18px; height: 18px; } .hdr { gap: 8px; padding: 10px; } .hdr-txt b { font-size: 18px; } .hdr-txt small { font-size: 12px; } }
+.pcard .pav .face .av-img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }

@@ -482,7 +482,7 @@ function startOffline(kind) {
         m.close();
         const n = Number(b.dataset.n);
         const names = [me, 'Player 2', 'Player 3', 'Player 4'].slice(0, n);
-        mountGame(new OfflineController({ title: 'Pass & Play', players: names.map((name) => ({ name, isBot: false })), onExit: exit }));
+        mountGame(new OfflineController({ title: 'Pass & Play', players: names.map((name) => ({ name, isBot: false })), me: ctx.user, onExit: exit }));
       };
     });
     return;
@@ -495,7 +495,7 @@ function startOffline(kind) {
       m.close();
       const n = Number(b.dataset.n);
       const bots = pickTeams(n).map((t) => ({ name: t.name, team: t.id, isBot: true }));
-      mountGame(new OfflineController({ title: "Vs Computer", players: [{ name: me }, ...bots], onExit: exit }));
+      mountGame(new OfflineController({ title: "Vs Computer", players: [{ name: me }, ...bots], me: ctx.user, onExit: exit }));
     };
   });
 }

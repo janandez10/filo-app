@@ -104,7 +104,7 @@ export class GameView {
       card.style.setProperty('--pc', HEX[p.color]);
       const mine = this.isMine(p.color);
       const team = teamById(p.team);
-      const label = team ? badgeSvg(team) : p.isBot ? '⚽' : avatarHtml({ id: p.id, av: this.c.avatarOf?.(p.id) || 0, name: p.name });
+      const label = team ? badgeSvg(team) : p.isBot ? '⚽' : avatarHtml(this.c.avatarFor ? this.c.avatarFor(p) : { id: p.id, av: this.c.avatarOf?.(p.id) || 0, name: p.name });
       if (team) card.classList.add('has-badge');
       card.innerHTML = `
         <div class="pav">
@@ -312,7 +312,15 @@ export class OfflineController {
     this.myColors = new Set();
     this.canEmote = false;
     this.meta = { title: o.title, sub: 'Offline' };
+    this.o.me = o.me || null;
     this.timer = null;
+  }
+
+  /** The signed-in player (first seat) shows their profile photo; computers use their badge. */
+  avatarFor(p) {
+    const me = this.o.me;
+    if (me && p.id === 0 && !p.isBot) return { id: me.id, av: me.avatarV || 0, name: p.name };
+    return { id: 0, av: 0, name: p.name };
   }
 
   mount(container, opts) {
