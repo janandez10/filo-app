@@ -614,3 +614,11 @@ body.in-game .game-stage { width: 100%; }
 .hdr-ava { width: 50px; height: 50px; }
 @media (max-width: 420px) { .chip-coin, .chip-cup { font-size: 15px; padding: 5px 8px; gap: 4px; } .coin { width: 18px; height: 18px; } .chip-cup svg { width: 18px; height: 18px; } .hdr { gap: 8px; padding: 10px; } .hdr-txt b { font-size: 18px; } .hdr-txt small { font-size: 12px; } }
 .pcard .pav .face .av-img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+
+/* Game mode switch */
+.rule-bar { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; padding: 6px; margin-bottom: 14px; border-radius: 20px; }
+.rule-opt { display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 10px 6px; border-radius: 15px; border: 1px solid transparent; background: none; color: #b4c0ff; }
+.rule-opt b { font-family: var(--font-body); font-weight: 800; font-size: 20px; letter-spacing: .04em; text-transform: uppercase; }
+.rule-opt small { font-size: 12px; font-weight: 600; opacity: .85; text-align: center; }
+.rule-opt.on { color: #fff; border-color: rgba(120,200,255,.7); background: linear-gradient(160deg, rgba(60,100,230,.55), rgba(40,40,140,.5)); box-shadow: 0 0 16px rgba(80,160,255,.45); }
+.rule-opt[data-rules="hard"].on { border-color: rgba(247,197,49,.75); box-shadow: 0 0 16px rgba(247,197,49,.35); }

@@ -200,3 +200,53 @@ test('a single opposing token is still captured by a normal move', () => {
   assert.equal(ev.filter((e) => e.type === 'capture').length, 1);
   assert.equal(s.tokens.red[0], JAIL);
 });
+
+/* ---- Normal (classic) mode ---- */
+const normal2 = () => createGame({ players: [{ id: 1, name: 'A' }, { id: 2, name: 'B' }], rules: 'normal' });
+
+test('normal mode: star and start squares are safe', () => {
+  const s = normal2();
+  s.tokens.red[0] = 32; s.tokens.yellow[0] = 8;     // red lands on cell 34 (a star), yellow sits there
+  applyRoll(s, 2); applyMove(s, 0);
+  assert.equal(s.tokens.yellow[0], 8, 'star is safe');
+  const t = normal2();
+  t.tokens.red = [-1, -1, -1, -1]; t.tokens.yellow[0] = 26; // yellow on red's start square (cell 0)
+  applyRoll(t, 6); applyMove(t, 0);
+  assert.equal(t.tokens.yellow[0], 26, 'start square is safe');
+});
+
+test('normal mode: captured token returns to the yard, no jail', () => {
+  const s = normal2();
+  s.tokens.red[0] = 30; s.tokens.yellow[0] = 6;
+  applyRoll(s, 2); applyMove(s, 0);
+  assert.equal(s.tokens.yellow[0], -1);
+});
+
+test('normal mode: blocks are landed on without needing sixes, and are not captured', () => {
+  const s = normal2();
+  for (let i = 0; i < 2; i++) s.tokens.red[i] = 15;
+  s.tokens.yellow[0] = 38;
+  s.turn = 1; s.phase = 'move'; s.dice = 3; s.sixes = 0; s.power = 0;
+  assert.deepEqual(legalMoves(s), [0]);
+  const ev = applyMove(s, 0);
+  assert.ok(!ev.some((e) => e.type === 'capture'));
+});
+
+test('normal mode: three sixes lose the turn', () => {
+  const s = normal2();
+  s.tokens.red[0] = 0;
+  for (let i = 0; i < 2; i++) { applyRoll(s, 6); applyMove(s, 0); }
+  const ev = applyRoll(s, 6);
+  assert.ok(ev.some((e) => e.type === 'threeSixes'));
+});
+
+test('normal mode AI games finish', () => {
+  let seed = 11;
+  const rand = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+  for (let g = 0; g < 30; g++) {
+    const s = createGame({ players: [1, 2, 3, 4].map((id) => ({ id, name: `P${id}` })), rules: 'normal' });
+    let steps = 0;
+    while (s.phase !== 'over' && steps < 20000) { autoStep(s, rand); steps++; }
+    assert.equal(s.phase, 'over');
+  }
+});

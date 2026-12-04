@@ -30,7 +30,7 @@ const secureRand = () => crypto.getRandomValues(new Uint32Array(1))[0] / 2 ** 32
 /* ======================================================================== */
 
 export class GameView {
-  constructor(container, controller, { coins } = {}) {
+  constructor(container, controller, { coins, rules } = {}) {
     this.c = controller;
     this.queue = Promise.resolve();
     this.busy = false;
@@ -54,7 +54,7 @@ export class GameView {
         </div>
       </section>`;
     this.el = container.firstElementChild;
-    this.board = new BoardView(this.el.querySelector('.board-wrap'), (i) => this.onToken(i));
+    this.board = new BoardView(this.el.querySelector('.board-wrap'), (i) => this.onToken(i), rules || 'hard');
     this.el.querySelector('[data-leave]').onclick = () => this.c.requestLeave();
     this.el.querySelector('[data-fs]').onclick = () => setFullscreen(!isFullscreen());
     this.setMeta(controller.meta || {});
@@ -311,7 +311,8 @@ export class OfflineController {
     this.gameNo = 0;
     this.myColors = new Set();
     this.canEmote = false;
-    this.meta = { title: o.title, sub: 'Offline' };
+    this.rules = o.rules === 'normal' ? 'normal' : 'hard';
+    this.meta = { title: o.title, sub: `${this.rules === 'normal' ? 'Normal' : 'Hard'} mode` };
     this.o.me = o.me || null;
     this.timer = null;
   }
@@ -330,7 +331,7 @@ export class OfflineController {
 
   newGame() {
     this.gameNo++;
-    this.state = createGame({ players: this.o.players.map((p, i) => ({ ...p, id: i })) });
+    this.state = createGame({ players: this.o.players.map((p, i) => ({ ...p, id: i })), rules: this.rules });
     this.myColors = new Set(this.state.players.filter((p) => !p.isBot).map((p) => p.color));
     if (this.bestOf > 1) {
       const human = this.state.players.find((p) => !p.isBot);

@@ -199,8 +199,21 @@ const ICON = {
   account: '<svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="24" cy="17" r="8"/><path d="M8 41c1-9 7-14 16-14s15 5 16 14"/></svg>',
 };
 
+const getRules = () => { try { return localStorage.getItem('ll_rules') === 'hard' ? 'hard' : 'normal'; } catch { return 'normal'; } };
+const setRules = (r) => { try { localStorage.setItem('ll_rules', r); } catch { /* private mode */ } };
+
+const rulesBar = () => {
+  const cur = getRules();
+  const opt = (id, name, hint) => `<button class="rule-opt ${cur === id ? 'on' : ''}" data-rules="${id}"><b>${name}</b><small>${hint}</small></button>`;
+  return `<div class="rule-bar glass" role="group" aria-label="Game mode">
+    ${opt('normal', 'Normal', 'Classic · ★ safe squares')}
+    ${opt('hard', 'Hard', 'No safe squares · jail · blocks')}
+  </div>`;
+};
+
 const offlineTiles = () => `
   <h3 class="sec-title"><span>✦</span> Offline modes</h3>
+  ${rulesBar()}
   <section class="home-offline">
     <button class="tile" data-offline="vs"><i class="tile-ico">${ICON.robot}</i><b>Vs Computer</b><small>You vs 1, 2 or 3 computers</small></button>
     <button class="tile" data-offline="pass"><i class="tile-ico">${ICON.group}</i><b>Pass &amp; Play</b><small>2–4 friends · one device</small></button>
@@ -257,6 +270,12 @@ function wireHome() {
   $('[data-profile]', app)?.addEventListener('click', profileModal);
   app.querySelectorAll('[data-online]').forEach((el) => el.addEventListener('click', (e) => { e.stopPropagation(); ctx.go('online'); }));
   app.querySelectorAll('[data-soon]').forEach((b) => { b.onclick = () => toast(`${b.dataset.soon} are coming soon`); });
+  app.querySelectorAll('[data-rules]').forEach((b) => {
+    b.onclick = () => {
+      setRules(b.dataset.rules);
+      app.querySelectorAll('[data-rules]').forEach((x) => x.classList.toggle('on', x === b));
+    };
+  });
   app.querySelectorAll('[data-offline]').forEach((b) => { b.onclick = () => startOffline(b.dataset.offline); });
   app.querySelectorAll('[data-modal]').forEach((b) => { b.onclick = () => MODALS[b.dataset.modal](); });
   app.querySelectorAll('[data-retry]').forEach((b) => { b.onclick = retryServer; });
@@ -467,7 +486,7 @@ function mountGame(controller) {
   if (location.hash !== '#/game') history.replaceState(null, '', '#/game');
   document.body.classList.add('in-game');
   if (!window.LudoApp && matchMedia('(pointer: coarse)').matches) setFullscreen(true); // phones in a browser: board fills the screen
-  controller.mount(app, { coins: ctx.user?.coins });
+  controller.mount(app, { coins: ctx.user?.coins, rules: controller.rules });
   ctx.cleanup = () => { controller.destroy(); ctx.activeGame = null; document.body.classList.remove('in-game'); };
 }
 
@@ -482,7 +501,7 @@ function startOffline(kind) {
         m.close();
         const n = Number(b.dataset.n);
         const names = [me, 'Player 2', 'Player 3', 'Player 4'].slice(0, n);
-        mountGame(new OfflineController({ title: 'Pass & Play', players: names.map((name) => ({ name, isBot: false })), me: ctx.user, onExit: exit }));
+        mountGame(new OfflineController({ title: 'Pass & Play', players: names.map((name) => ({ name, isBot: false })), me: ctx.user, rules: getRules(), onExit: exit }));
       };
     });
     return;
@@ -495,7 +514,7 @@ function startOffline(kind) {
       m.close();
       const n = Number(b.dataset.n);
       const bots = pickTeams(n).map((t) => ({ name: t.name, team: t.id, isBot: true }));
-      mountGame(new OfflineController({ title: "Vs Computer", players: [{ name: me }, ...bots], me: ctx.user, onExit: exit }));
+      mountGame(new OfflineController({ title: "Vs Computer", players: [{ name: me }, ...bots], me: ctx.user, rules: getRules(), onExit: exit }));
     };
   });
 }
@@ -515,14 +534,15 @@ const MODALS = {
         <li>You have <b>20 seconds</b> per turn. If time runs out, your turn is auto-played. Three timeouts in a row forfeit an online match.</li>
         <li>Roll a <b>6</b> to bring a token out onto your start square.</li>
         <li>Rolling a 6, capturing a token, or getting a token home earns another roll.</li>
-        <li>Four 6s in a row — you lose the turn.</li></ul>
-      <h4>Capturing &amp; jail</h4><ul>
-        <li>Land exactly on an opponent to capture it. No square is safe — even a start square.</li>
-        <li>A captured token goes to <b>jail</b> (the small barred square by its yard). Roll a <b>6</b> to free it back into the yard, then another <b>6</b> to bring it out.</li></ul>
-      <h4>Blocks</h4><ul>
-        <li>Two or three tokens of one colour on a square form a block. Nobody can land on it or move past it by luck alone.</li>
-        <li>To land on or pass a block of <b>2</b> you need two 6s in a row, then your move (6,6 + any number). For a block of <b>3</b> you need three 6s in a row.</li>
-        <li>Landing on a block with enough 6s captures every token in it at once.</li></ul>
+        <li>Too many 6s in a row lose the turn (3 in Normal, 4 in Hard).</li></ul>
+      <h4>Game modes (offline games — pick one on the home screen)</h4>
+      <p><b>Normal</b>: classic Ludo. Start squares and ★ squares are safe, a captured token goes straight back to its yard, and two tokens of one colour on a square can't be captured by a single move. Three 6s in a row lose the turn.</p>
+      <p><b>Hard</b>: the same board with restrictions:</p><ul>
+        <li>No square is safe — you can capture anywhere, even on a start square.</li>
+        <li>A captured token goes to <b>jail</b> (the small barred square by its yard). Roll a <b>6</b> to free it back into the yard, then another <b>6</b> to bring it out.</li>
+        <li>Two or three tokens of one colour on a square form a block. To land on or pass a block of <b>2</b> you need two 6s in a row, then your move (6,6 + any number). For a block of <b>3</b> you need three 6s in a row. Landing on a block captures every token in it at once.</li>
+        <li>Four 6s in a row lose the turn.</li></ul>
+      <p class="muted">Online matches use Hard rules.</p>
       <h4>Finishing</h4><p>You need the exact number to reach home.</p>
       <h4>Online play</h4><ul>
         <li>Each player stakes coins. The winner takes the pot minus a ${ctx.config.houseFeePercent}% house fee.</li>

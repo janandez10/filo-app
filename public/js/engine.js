@@ -19,11 +19,17 @@ export const LAST_TRACK = 50;
 export const FINISH = 56;
 export const TURN_SECONDS = 20;
 export const START = { red: 0, blue: 13, yellow: 26, green: 39 };
-/** No safe squares: a token can be captured anywhere on the track, including a start square. */
-export const SAFE = new Set();
+/**
+ * Two rule sets:
+ *  - 'normal': classic. Start squares and ★ squares are safe, a captured token returns to the yard,
+ *    blocks can't be captured by a single move, three 6s in a row lose the turn.
+ *  - 'hard': no safe squares, captured tokens go to jail (a 6 frees them), blocks need 6s to break, four 6s lose the turn.
+ */
+export const RULES = ['normal', 'hard'];
+export const SAFE = new Set([0, 8, 13, 21, 26, 34, 39, 47]);
+export const STARS = [8, 21, 34, 47];
 export const JAIL = -2;
 export const YARD = -1;
-export const STARS = [];
 
 /** 52 track cells as [row, col] on a 15×15 grid, starting at red's start square. */
 export const TRACK = (() => {
@@ -84,7 +90,7 @@ export function tokenCoord(color, p, tokenIdx = 0) {
  * @param {{players: {id:any,name:string,color?:string,isBot?:boolean}[]}} opts
  * 2 players → red vs yellow (opposite corners); 3 → red, blue, yellow; 4 → all.
  */
-export function createGame({ players, target = TOKENS_PER_PLAYER }) {
+export function createGame({ players, target = TOKENS_PER_PLAYER, rules = 'hard' }) {
   if (players.length < 2 || players.length > 4) throw new Error('Ludo needs 2–4 players');
   const defaultColors = { 2: ['red', 'yellow'], 3: ['red', 'blue', 'yellow'], 4: COLORS }[players.length];
   const ps = players.map((p, i) => ({
@@ -98,6 +104,7 @@ export function createGame({ players, target = TOKENS_PER_PLAYER }) {
     turn: 0,
     phase: 'roll', // 'roll' | 'move' | 'over'
     dice: null,
+    rules: rules === 'normal' ? 'normal' : 'hard',
     sixes: 0,
     /** Consecutive sixes behind the current roll (incl. it when it is a 6): the power to break a block. */
     power: 0,
@@ -115,7 +122,7 @@ export function currentPlayer(state) {
 
 /** Sixes needed to move `from`→`to` for `color`: the biggest enemy block (2–3 tokens on one square) passed over or landed on. */
 export function blockNeeded(state, color, from, to) {
-  if (to < 0 || from === JAIL) return 0;
+  if (state.rules === 'normal' || to < 0 || from === JAIL) return 0;
   const first = from < 0 ? 0 : from + 1;
   let need = 0;
   for (let q = first; q <= Math.min(to, LAST_TRACK); q++) {
@@ -186,7 +193,7 @@ export function applyRoll(state, value) {
   const prev = state.sixes;
   if (value === 6) { state.sixes++; state.power = state.sixes; }
   else { state.sixes = 0; state.power = prev; }
-  if (state.sixes >= 4) {
+  if (state.sixes >= (state.rules === 'normal' ? 3 : 4)) {
     events.push({ type: 'threeSixes', color });
     advanceTurn(state, events);
     return events;
@@ -216,19 +223,24 @@ export function applyMove(state, tokenIdx) {
 
   let bonus = state.dice === 6;
 
-  // Captures (main track only, no safe squares). Landing on a block takes all of it at once —
-  // legality already required enough sixes. Captured tokens go to jail.
+  // Captures (main track only).
   if (to >= 0 && to <= LAST_TRACK) {
     const cell = trackIndex(color, to);
-    for (const other of state.players) {
-      if (other.color === color) continue;
-      state.tokens[other.color].forEach((op, j) => {
-        if (op >= 0 && op <= LAST_TRACK && trackIndex(other.color, op) === cell) {
-          state.tokens[other.color][j] = JAIL;
-          events.push({ type: 'capture', color: other.color, token: j, from: op, by: color });
-          bonus = true;
-        }
-      });
+    const normal = state.rules === 'normal';
+    if (!(normal && SAFE.has(cell))) {
+      for (const other of state.players) {
+        if (other.color === color) continue;
+        // Normal: two tokens of one colour on a square form a block a single move can't capture.
+        // Hard: landing on a block was only legal with enough 6s, and takes all of it at once. Captured → jail.
+        if (normal && isBlock(state, other.color, cell)) continue;
+        state.tokens[other.color].forEach((op, j) => {
+          if (op >= 0 && op <= LAST_TRACK && trackIndex(other.color, op) === cell) {
+            state.tokens[other.color][j] = normal ? YARD : JAIL;
+            events.push({ type: 'capture', color: other.color, token: j, from: op, by: color });
+            bonus = true;
+          }
+        });
+      }
     }
   }
 
@@ -291,7 +303,7 @@ export function isBlock(state, color, cell) {
 function isThreatened(state, color, p) {
   if (p < 0 || p > LAST_TRACK) return false;
   const cell = trackIndex(color, p);
-  if (SAFE.has(cell)) return false;
+  if (state.rules === 'normal' && SAFE.has(cell)) return false;
   if (isBlock(state, color, cell)) return false; // already part of a block
   for (const other of state.players) {
     if (other.color === color || other.out) continue;
@@ -323,12 +335,13 @@ export function chooseAIMove(state) {
       for (const other of state.players) {
         if (other.color === color) continue;
         for (const op of state.tokens[other.color]) {
-          if (op >= 0 && op <= LAST_TRACK && trackIndex(other.color, op) === cell) {
+          if (op >= 0 && op <= LAST_TRACK && trackIndex(other.color, op) === cell
+            && !(state.rules === 'normal' && (SAFE.has(cell) || isBlock(state, other.color, cell)))) {
             score += 100 + op; // capturing an advanced token hurts more
           }
         }
       }
-      if (SAFE.has(cell)) score += 25;
+      if (state.rules === 'normal' && SAFE.has(cell)) score += 25;
       if (isThreatened(state, color, to)) score -= 40;
     }
     if (isThreatened(state, color, from)) score += 30; // escape danger
