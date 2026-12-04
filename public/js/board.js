@@ -42,10 +42,6 @@ export function boardSVG() {
     s += `<rect x="${c}" y="${r}" width="1" height="1" fill="#e0e0e0" stroke="#9e9e9e" stroke-width="0.035"/>`;
     s += `<polygon points="${starPoints(c + 0.5, r + 0.5, 0.36, 0.15)}" fill="#fff" stroke="#9e9e9e" stroke-width="0.04"/>`;
   }
-  for (const color of COLORS) {
-    const [r, c] = TRACK[START[color]];
-    s += `<polygon points="${starPoints(c + 0.5, r + 0.5, 0.34, 0.14)}" fill="rgba(255,255,255,0.9)"/>`;
-  }
   // Home-entry arrows.
   const arrow = (r, c, rot, color) => `<g transform="translate(${c + 0.5} ${r + 0.5}) rotate(${rot})"><path d="M-0.28 0.12 L0 -0.18 L0.28 0.12" fill="none" stroke="${HEX[color]}" stroke-width="0.14" stroke-linecap="round" stroke-linejoin="round"/></g>`;
   s += arrow(14, 7, 0, 'red') + arrow(7, 0, 90, 'blue') + arrow(0, 7, 180, 'yellow') + arrow(7, 14, 270, 'green');

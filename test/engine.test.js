@@ -48,13 +48,23 @@ test('capture sends opponent home and grants a bonus roll', () => {
   assert.equal(currentPlayer(s).color, 'red');
 });
 
-test('no capture on safe/star squares', () => {
+test('there are no safe squares: former star squares can be captured on', () => {
   const s = two();
-  s.tokens.red[0] = 32;      // will land on 34 (star)
+  s.tokens.red[0] = 32;      // lands on 34 (formerly a star)
   s.tokens.yellow[0] = 8;    // (26+8)=34
   applyRoll(s, 2);
   applyMove(s, 0);
-  assert.equal(s.tokens.yellow[0], 8);
+  assert.equal(s.tokens.yellow[0], -1);
+});
+
+test('a token entering a start square captures an opponent sitting there', () => {
+  const s = two();
+  s.tokens.red = [-1, -1, -1, -1];
+  s.tokens.yellow[0] = 26;   // yellow cell (26+26)%52 = 0 = red's start square
+  applyRoll(s, 6);
+  const ev = applyMove(s, 0);
+  assert.ok(ev.some((e) => e.type === 'capture'));
+  assert.equal(s.tokens.yellow[0], -1);
 });
 
 test('exact roll needed to finish; winning ends the game', () => {

@@ -184,62 +184,83 @@ function refreshChrome() { chromeRefreshers.forEach((f) => f()); }
 /* ------------------------------------------------------------------ */
 /* Shared bits                                                         */
 /* ------------------------------------------------------------------ */
-const topbar = () => `
-  <header class="topbar">
-    <div class="brand"><h1>Ludo League</h1><small>Online board game</small></div>
-    <button class="whoami" data-profile aria-label="Account"><b>${esc(displayName(ctx.user))}</b><small>Ranked account</small></button>
-  </header>`;
-
-function wireTopbar() {
-  $('[data-profile]', app)?.addEventListener('click', profileModal);
-}
-
 /* ------------------------------------------------------------------ */
 /* Home (Matatu League layout)                                         */
 /* ------------------------------------------------------------------ */
+const ICON = {
+  group: '<svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><circle cx="24" cy="17" r="6"/><path d="M12 38c0-7 5-12 12-12s12 5 12 12"/><circle cx="10" cy="21" r="4"/><circle cx="38" cy="21" r="4"/></svg>',
+  robot: '<svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><rect x="10" y="16" width="28" height="22" rx="7"/><circle cx="19" cy="27" r="3"/><circle cx="29" cy="27" r="3"/><path d="M24 16V9"/><circle cx="24" cy="7" r="2"/><path d="M6 25v6M42 25v6"/></svg>',
+  trophy: '<svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M15 8h18v12a9 9 0 0 1-18 0z"/><path d="M15 12H8c0 6 3 9 7 9M33 12h7c0 6-3 9-7 9M24 29v7M17 40h14"/></svg>',
+  home: '<svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><rect x="8" y="8" width="14" height="14" rx="3"/><rect x="26" y="8" width="14" height="14" rx="3"/><rect x="8" y="26" width="14" height="14" rx="3"/><rect x="26" y="26" width="14" height="14" rx="3"/></svg>',
+  rules: '<svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M12 8h22a4 4 0 0 1 4 4v28H16a4 4 0 0 1-4-4z"/><path d="M19 17h13M19 24h13M19 31h8"/></svg>',
+  wallet: '<svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M9 14h30a3 3 0 0 1 3 3v21a3 3 0 0 1-3 3H9a3 3 0 0 1-3-3V17a3 3 0 0 1 3-3z"/><path d="M12 14l24-6v6"/><circle cx="34" cy="28" r="2.5"/></svg>',
+  theme: '<svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M24 6a18 18 0 1 0 0 36c3 0 4-2 3-4-1-3 1-5 4-5h4c4 0 7-3 7-7 0-10-8-20-18-20z"/><circle cx="15" cy="22" r="2"/><circle cx="22" cy="14" r="2"/><circle cx="32" cy="16" r="2"/></svg>',
+  contact: '<svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M8 10h32a3 3 0 0 1 3 3v18a3 3 0 0 1-3 3H22l-9 8v-8H8a3 3 0 0 1-3-3V13a3 3 0 0 1 3-3z"/><path d="M16 22h.1M24 22h.1M32 22h.1"/></svg>',
+  account: '<svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="24" cy="17" r="8"/><path d="M8 41c1-9 7-14 16-14s15 5 16 14"/></svg>',
+};
+
+const offlineTiles = () => `
+  <h3 class="sec-title"><span>✦</span> Offline modes</h3>
+  <section class="home-offline">
+    <button class="tile" data-offline="vs"><i class="tile-ico">${ICON.robot}</i><b>Vs Computer</b><small>You vs 1, 2 or 3 computers</small></button>
+    <button class="tile" data-offline="pass"><i class="tile-ico">${ICON.group}</i><b>Pass &amp; Play</b><small>2–4 friends · one device</small></button>
+  </section>`;
+
 function homeScreen() {
-  app.innerHTML = `${topbar()}
-    <section class="home-grid">
-      <div class="card panel is-button" data-online role="button" tabindex="0">
-        <span class="art">🎲</span>
-        <span class="tag tag-live">Live &nbsp; Multi player</span>
-        <h2>Play Online</h2>
-        <p>Real players — live coin stakes</p>
-        <div class="card-foot">
-          <div class="muted" style="font-size:14px">Stake coins · winner takes the pot</div>
-          <button class="btn btn-red" data-online>Play now</button>
-        </div>
-      </div>
-      <div class="card panel edge-purple">
-        <span class="art">🏆</span>
-        <span class="tag tag-team">Online &nbsp; Team</span>
-        <h2>Team Cups</h2>
-        <p>Fund a prize, invite your team</p>
-        <div class="card-foot" style="display:grid;grid-template-columns:1fr 1fr">
-          <button class="btn btn-red btn-hatch" data-soon="Team Cups">Create</button>
-          <button class="btn btn-teal btn-hatch" data-soon="Team Cups">Join</button>
-        </div>
+  const u = ctx.user;
+  const name = displayName(u);
+  app.innerHTML = `
+    <header class="hdr glass">
+      <button class="hdr-who" data-profile aria-label="Account">
+        <span class="hdr-ava">${avatarHtml({ id: u.id, av: u.avatarV, name })}</span>
+        <span class="hdr-txt"><b>Hi, ${esc(name)}!</b><small>${fmt(u.wins)} wins · ${fmt(u.games)} games</small></span>
+      </button>
+      <span class="chip-coin"><i class="coin"></i>${fmt(u.coins)}</span>
+      <span class="chip-cup">${ICON.trophy}${fmt(u.wins)}</span>
+    </header>
+    <section class="glass hero is-button" data-online role="button" tabindex="0">
+      <h2 class="hero-title">${ICON.group}<span>Play Online</span></h2>
+      <p>Real players · live coin stakes · winner takes the pot</p>
+      <div class="hero-row">
+        <button class="pill" data-online>Play now</button>
+        <span class="pawns"><i class="pawn p1"></i><i class="pawn p2"></i></span>
       </div>
     </section>
-    <section class="home-offline">
-      <button class="card panel edge-gold is-button" data-offline="quick"><span class="tag tag-off">Offline</span><h3>Quick Play</h3><p>One game vs the computer</p></button>
-      <button class="card panel edge-gold is-button" data-offline="party"><span class="tag tag-off">Offline</span><h3>4-Player AI</h3><p>You vs three computers</p></button>
-      <button class="card panel edge-gold is-button" data-offline="pass"><span class="tag tag-off">Offline</span><h3>Pass &amp; Play</h3><p>2–4 friends, one device</p></button>
+    <section class="glass cups">
+      <h3 class="cups-title">${ICON.trophy}<span>Team Cups</span></h3>
+      <p>Fund a prize, invite your team</p>
+      <div class="cups-btns">
+        <button class="btn-neo" data-soon="Team Cups">Create +</button>
+        <button class="btn-neo alt" data-soon="Team Cups">Join</button>
+      </div>
     </section>
-    <nav class="bottom-nav">
-      <button class="btn" data-modal="rules">Rules</button>
-      <button class="btn" data-modal="coins">Deposit / Withdraw</button>
-      ${ctx.config.freeCoins ? '<button class="btn" data-modal="earn">Earn free coins</button>' : ''}
-      <button class="btn" data-modal="theme">Theme</button>
-      <button class="btn" data-modal="contact">Contact</button>
-      <button class="btn" data-modal="profile">Account</button>
-    </nav>`;
-  wireTopbar();
+    ${offlineTiles()}
+    ${navBar(true)}`;
+  wireHome();
+  return () => {};
+}
+
+function navBar(online) {
+  const item = (ico, label, attr, cls = '') => `<button class="nav-it ${cls}" ${attr}><i>${ICON[ico]}</i><span>${label}</span></button>`;
+  return `<nav class="bottom-nav glass">
+    ${item('home', 'Home', 'data-home', 'on')}
+    ${item('rules', 'Rules', 'data-modal="rules"')}
+    ${online ? item('wallet', 'Wallet', 'data-modal="coins"') : ''}
+    ${online && ctx.config.freeCoins ? item('trophy', 'Earn', 'data-modal="earn"') : ''}
+    ${item('theme', 'Theme', 'data-modal="theme"')}
+    ${online ? item('contact', 'Contact', 'data-modal="contact"') : item('home', 'Go online', 'data-retry')}
+    ${online ? item('account', 'Account', 'data-modal="profile"') : ''}
+  </nav>`;
+}
+
+function wireHome() {
+  $('[data-profile]', app)?.addEventListener('click', profileModal);
   app.querySelectorAll('[data-online]').forEach((el) => el.addEventListener('click', (e) => { e.stopPropagation(); ctx.go('online'); }));
   app.querySelectorAll('[data-soon]').forEach((b) => { b.onclick = () => toast(`${b.dataset.soon} are coming soon`); });
   app.querySelectorAll('[data-offline]').forEach((b) => { b.onclick = () => startOffline(b.dataset.offline); });
   app.querySelectorAll('[data-modal]').forEach((b) => { b.onclick = () => MODALS[b.dataset.modal](); });
-  return () => {};
+  app.querySelectorAll('[data-retry]').forEach((b) => { b.onclick = retryServer; });
+  app.querySelectorAll('[data-home]').forEach((b) => { b.onclick = () => window.scrollTo({ top: 0, behavior: 'smooth' }); });
 }
 
 /* ------------------------------------------------------------------ */
@@ -272,44 +293,21 @@ function retryServer() {
 
 function offlineHomeScreen() {
   app.innerHTML = `
-    <header class="topbar">
-      <div class="brand"><h1>Ludo League</h1><small>Online board game</small></div>
-      <div class="whoami"><b>${esc(displayName(ctx.user))}</b><small>Offline</small></div>
+    <header class="hdr glass">
+      <span class="hdr-who"><span class="hdr-ava">${esc((displayName(ctx.user) || '?')[0].toUpperCase())}</span>
+        <span class="hdr-txt"><b>Hi, ${esc(displayName(ctx.user))}!</b><small>Offline</small></span></span>
     </header>
-    <section class="home-grid">
-      <div class="card panel">
-        <span class="art">📡</span>
-        <span class="tag tag-live">Offline</span>
-        <h2>Play Online</h2>
-        <p>Can't reach the Ludo League server. Check your internet connection to log in and play real players.</p>
-        <div class="card-foot"><span></span><button class="btn btn-red" data-retry>Retry</button></div>
-      </div>
-      <div class="card panel edge-purple">
-        <span class="art">⚽</span>
-        <span class="tag tag-team">Offline</span>
-        <h2>Practice</h2>
-        <p>Sharpen your game against the computer while you're offline.</p>
-      </div>
+    <section class="glass hero">
+      <h2 class="hero-title">${ICON.group}<span>Play Online</span></h2>
+      <p>Can't reach the Ludo League server. Check your internet connection to log in and play real players.</p>
+      <div class="hero-row"><button class="pill" data-retry>Retry</button></div>
     </section>
-    <section class="home-offline">
-      <button class="card panel edge-gold is-button" data-offline="quick"><span class="tag tag-off">Offline</span><h3>Quick Play</h3><p>One game vs the computer</p></button>
-      <button class="card panel edge-gold is-button" data-offline="party"><span class="tag tag-off">Offline</span><h3>4-Player AI</h3><p>You vs three computers</p></button>
-      <button class="card panel edge-gold is-button" data-offline="pass"><span class="tag tag-off">Offline</span><h3>Pass &amp; Play</h3><p>2–4 friends, one device</p></button>
-    </section>
-    <nav class="bottom-nav">
-      <button class="btn" data-modal="rules">Rules</button>
-      <button class="btn" data-modal="theme">Theme</button>
-      <button class="btn" data-retry>Go online</button>
-    </nav>`;
-  app.querySelectorAll('[data-retry]').forEach((b) => { b.onclick = retryServer; });
-  app.querySelectorAll('[data-offline]').forEach((b) => { b.onclick = () => startOffline(b.dataset.offline); });
-  app.querySelectorAll('[data-modal]').forEach((b) => { b.onclick = () => MODALS[b.dataset.modal](); });
+    ${offlineTiles()}
+    ${navBar(false)}`;
+  wireHome();
   return null;
 }
 
-/* ------------------------------------------------------------------ */
-/* Online lobby                                                        */
-/* ------------------------------------------------------------------ */
 function lobbyScreen() {
   let filter = 'all';        // 'all' or a stake amount
   let tab = 'players';
@@ -489,12 +487,17 @@ function startOffline(kind) {
     });
     return;
   }
-  const bots = pickTeams(3).map((t) => ({ name: t.name, team: t.id, isBot: true }));
-  const cfg = {
-    quick: { title: 'Quick Play', players: [{ name: me }, bots[0]] },
-    party: { title: '4-Player AI', players: [{ name: me }, ...bots] },
-  }[kind];
-  mountGame(new OfflineController({ ...cfg, onExit: exit }));
+  // VS COMPUTER: pick how many computers to face.
+  const m = modal(`<h2>Vs Computer</h2><p class="muted">How many computers do you want to play against?</p>
+    <div class="vs-pick">${[1, 2, 3].map((n) => `<button class="vs-opt" data-n="${n}"><b>${n}</b><small>${n === 1 ? 'computer' : 'computers'}</small></button>`).join('')}</div>`);
+  m.el.querySelectorAll('[data-n]').forEach((b) => {
+    b.onclick = () => {
+      m.close();
+      const n = Number(b.dataset.n);
+      const bots = pickTeams(n).map((t) => ({ name: t.name, team: t.id, isBot: true }));
+      mountGame(new OfflineController({ title: "Vs Computer", players: [{ name: me }, ...bots], onExit: exit }));
+    };
+  });
 }
 
 function openOnlineGame(match) {
@@ -515,7 +518,7 @@ const MODALS = {
         <li>Three 6s in a row — you lose the turn.</li></ul>
       <h4>Capturing</h4><ul>
         <li>Land exactly on an opponent to send it back to their yard.</li>
-        <li>Start squares and ★ star squares are safe — no captures there.</li>
+        <li>No square is safe — you can capture anywhere, even on a start square.</li>
         <li>Two of the same colour on one square form a block — a single move can't capture them.</li></ul>
       <h4>Finishing</h4><p>You need the exact number to reach home.</p>
       <h4>Online play</h4><ul>

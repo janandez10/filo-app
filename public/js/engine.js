@@ -18,9 +18,9 @@ export const LAST_TRACK = 50;
 export const FINISH = 56;
 export const TURN_SECONDS = 20;
 export const START = { red: 0, blue: 13, yellow: 26, green: 39 };
-/** Start squares + star squares cannot be captured on. */
-export const SAFE = new Set([0, 8, 13, 21, 26, 34, 39, 47]);
-export const STARS = [8, 21, 34, 47];
+/** No safe squares: a token can be captured anywhere on the track, including a start square. */
+export const SAFE = new Set();
+export const STARS = [];
 
 /** 52 track cells as [row, col] on a 15×15 grid, starting at red's start square. */
 export const TRACK = (() => {
