@@ -231,15 +231,18 @@ public class MainActivity extends FragmentActivity {
         return u;
     }
 
+    /** The app always opens the bundled client, so it works with no internet. */
     private void loadStart() {
+        loadLocal();
+    }
+
+    /** Play Online: only now do we contact the server (with the "waking up" screen if it is asleep). */
+    private void connectOnline() {
         String server = serverUrl();
-        if (server.isEmpty()) {
-            loadLocal();
-        } else {
-            showingLocal = false;
-            wakeAttempts = 0;
-            web.loadUrl(server + "/");
-        }
+        if (server.isEmpty()) { loadLocal(); return; }
+        showingLocal = false;
+        wakeAttempts = 0;
+        web.loadUrl(server + "/");
     }
 
     private void loadLocal() {
@@ -269,6 +272,12 @@ public class MainActivity extends FragmentActivity {
                 return assetLoader.shouldInterceptRequest(uri);
             }
             return null;
+        }
+
+        @Override
+        public void onPageStarted(WebView view, String url, android.graphics.Bitmap favicon) {
+            super.onPageStarted(view, url, favicon);
+            showingLocal = url != null && url.startsWith("https://" + ASSET_HOST);
         }
 
         @Override
@@ -315,7 +324,9 @@ public class MainActivity extends FragmentActivity {
                 + "<p style='margin:0;color:#aaa'>The free server sleeps when idle. This takes up to a minute.<br>"
                 + "Attempt " + attempt + " of " + MAX_WAKE_ATTEMPTS + "</p>"
                 + "<div style='margin:22px auto 0;width:34px;height:34px;border:4px solid #333;border-top-color:#2f6df6;"
-                + "border-radius:50%;animation:s 1s linear infinite'></div></div>"
+                + "border-radius:50%;animation:s 1s linear infinite'></div>"
+                + "<a href='" + LOCAL_URL + "' style='display:inline-block;margin-top:26px;padding:12px 22px;border-radius:999px;"
+                + "border:1px solid #2f6df6;color:#fff;text-decoration:none;font-weight:700'>Play offline instead</a></div>"
                 + "<style>@keyframes s{to{transform:rotate(360deg)}}</style>"
                 + "<script>setTimeout(function(){location.replace(" + org.json.JSONObject.quote(target) + ")},5000)</script>";
         web.loadDataWithBaseURL(null, html, "text/html", "utf-8", null);
@@ -351,7 +362,21 @@ public class MainActivity extends FragmentActivity {
     /** Exposed to the web app as window.LudoApp. */
     private class Bridge {
         @JavascriptInterface
-        public void reconnect() { runOnUiThread(MainActivity.this::loadStart); }
+        public void reconnect() { runOnUiThread(MainActivity.this::connectOnline); }
+
+        /** Play Online from the offline client. */
+        @JavascriptInterface
+        public void connect() { runOnUiThread(MainActivity.this::connectOnline); }
+
+        @JavascriptInterface
+        public void goOffline() { runOnUiThread(MainActivity.this::loadLocal); }
+
+        /** The last signed-in player's name, so the offline home can greet them. */
+        @JavascriptInterface
+        public void saveUser(String json) { prefs.edit().putString("last_user", json == null ? "" : json).apply(); }
+
+        @JavascriptInterface
+        public String lastUser() { return prefs.getString("last_user", ""); }
 
         @JavascriptInterface
         public String version() { return BuildConfig.VERSION_NAME; }
