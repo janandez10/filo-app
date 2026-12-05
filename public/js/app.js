@@ -110,7 +110,7 @@ function startRealtime() {
     waitingModal?.close();
     if (m.reason === 'declined') toast('Challenge declined', 'error');
     if (m.reason === 'expired') toast('No reply — challenge expired');
-    if (m.reason === 'offline') toast('That player went offline', 'error');
+    if (m.reason === 'offline') toast('That player is not available', 'error');
   });
   socket.on('match', (m) => {
     ctx.queued = null;
@@ -227,7 +227,7 @@ document.addEventListener('click', (e) => {
 });
 
 const offlineTiles = () => `
-  <h3 class="sec-title"><span>✦</span> Offline modes</h3>
+  <h3 class="sec-title"><span>✦</span> Quick games</h3>
   <section class="home-offline">
     <button class="tile" data-offline="vs"><i class="tile-ico">${ICON.robot}</i><b>Vs Computer</b><small>You vs 1, 2 or 3 computers</small></button>
     <button class="tile" data-offline="pass"><i class="tile-ico">${ICON.group}</i><b>Pass &amp; Play</b><small>2–4 friends · one device</small></button>
@@ -314,6 +314,7 @@ let connecting = false;
 async function retryServer() {
   if (window.LudoApp?.connect) return window.LudoApp.connect();
   if (connecting) return;
+  if (navigator.onLine === false) { toast('No internet connection — Play Online needs the internet', 'err'); return; }
   connecting = true;
   const btns = [...document.querySelectorAll('[data-retry]')];
   const label = btns.map((b) => b.textContent);
@@ -332,18 +333,18 @@ async function retryServer() {
   }
   connecting = false;
   btns.forEach((b, i) => { b.disabled = false; b.textContent = label[i]; });
-  toast('Server not reachable right now — keep playing offline', 'err');
+  toast('Couldn’t connect right now — try again in a moment', 'err');
 }
 
 function offlineHomeScreen() {
   app.innerHTML = `
     <header class="hdr glass">
       <span class="hdr-who"><span class="hdr-ava">${esc((displayName(ctx.user) || '?')[0].toUpperCase())}</span>
-        <span class="hdr-txt"><b>Hi, ${esc(displayName(ctx.user))}!</b><small>Offline · play vs computer</small></span></span>
+        <span class="hdr-txt"><b>Hi, ${esc(displayName(ctx.user))}!</b><small>Ready to play</small></span></span>
     </header>
     <section class="glass hero">
       <h2 class="hero-title">${ICON.group}<span>Play Online</span></h2>
-      <p>Real players · live coin stakes · winner takes the pot. Needs an internet connection — everything else works offline.</p>
+      <p>Real players · live coin stakes · winner takes the pot. Needs an internet connection.</p>
       <div class="hero-row"><button class="pill" data-retry>Play now</button><span class="pawns"><i class="pawn p1"></i><i class="pawn p2"></i></span></div>
     </section>
     ${rulesBar()}
@@ -569,7 +570,7 @@ const MODALS = {
         <li>A captured token goes to <b>jail</b> (the small barred square by its yard). Roll a <b>6</b> to free it back into the yard, then another <b>6</b> to bring it out.</li>
         <li>Two or three tokens of one colour on a square form a block. To land on or pass a block of <b>2</b> you need two 6s in a row, then your move (6,6 + any number). For a block of <b>3</b> you need three 6s in a row. Landing on a block captures every token in it at once.</li>
         <li>Four 6s in a row lose the turn.</li></ul>
-      <p class="muted">The Normal / Hard buttons at the top of the home and Play Online screens apply to every game — offline, online matches, party tables and challenges.</p>
+      <p class="muted">The Normal / Hard buttons at the top of the home and Play Online screens apply to every game — vs computer, pass &amp; play, online matches, party tables and challenges.</p>
       <h4>Finishing</h4><p>You need the exact number to reach home.</p>
       <h4>Online play</h4><ul>
         <li>Each player stakes coins. The winner takes the pot minus a ${ctx.config.houseFeePercent}% house fee.</li>

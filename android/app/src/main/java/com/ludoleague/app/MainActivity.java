@@ -231,6 +231,16 @@ public class MainActivity extends FragmentActivity {
         return u;
     }
 
+    private boolean hasInternet() {
+        try {
+            android.net.ConnectivityManager cm = (android.net.ConnectivityManager) getSystemService(CONNECTIVITY_SERVICE);
+            android.net.NetworkCapabilities nc = cm.getNetworkCapabilities(cm.getActiveNetwork());
+            return nc != null && nc.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET);
+        } catch (Exception e) {
+            return true; // unknown: just try
+        }
+    }
+
     /** The app always opens the bundled client, so it works with no internet. */
     private void loadStart() {
         loadLocal();
@@ -240,6 +250,11 @@ public class MainActivity extends FragmentActivity {
     private void connectOnline() {
         String server = serverUrl();
         if (server.isEmpty()) { loadLocal(); return; }
+        if (!hasInternet()) {
+            Toast.makeText(this, "No internet connection — Play Online needs the internet", Toast.LENGTH_LONG).show();
+            if (!showingLocal) loadLocal();
+            return;
+        }
         showingLocal = false;
         wakeAttempts = 0;
         web.loadUrl(server + "/");
@@ -310,7 +325,7 @@ public class MainActivity extends FragmentActivity {
             showWakingPage(serverUrl() + "/", wakeAttempts);
             return;
         }
-        Toast.makeText(this, "Can't reach the Ludo League server — offline mode", Toast.LENGTH_LONG).show();
+        Toast.makeText(this, "Couldn't connect right now — try again in a moment", Toast.LENGTH_LONG).show();
         loadLocal();
     }
 
@@ -326,7 +341,7 @@ public class MainActivity extends FragmentActivity {
                 + "<div style='margin:22px auto 0;width:34px;height:34px;border:4px solid #333;border-top-color:#2f6df6;"
                 + "border-radius:50%;animation:s 1s linear infinite'></div>"
                 + "<a href='" + LOCAL_URL + "' style='display:inline-block;margin-top:26px;padding:12px 22px;border-radius:999px;"
-                + "border:1px solid #2f6df6;color:#fff;text-decoration:none;font-weight:700'>Play offline instead</a></div>"
+                + "border:1px solid #2f6df6;color:#fff;text-decoration:none;font-weight:700'>Back to games</a></div>"
                 + "<style>@keyframes s{to{transform:rotate(360deg)}}</style>"
                 + "<script>setTimeout(function(){location.replace(" + org.json.JSONObject.quote(target) + ")},5000)</script>";
         web.loadDataWithBaseURL(null, html, "text/html", "utf-8", null);

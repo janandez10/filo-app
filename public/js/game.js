@@ -384,7 +384,7 @@ export class OfflineController {
   emote() {}
 
   async requestLeave() {
-    if (this.state.phase !== 'over' && !(await confirmModal({ title: 'Leave game?', body: 'Your progress in this offline game will be lost.', ok: 'Leave' }))) return;
+    if (this.state.phase !== 'over' && !(await confirmModal({ title: 'Leave game?', body: 'Your progress in this game will be lost.', ok: 'Leave' }))) return;
     this.destroy();
     this.o.onExit();
   }
