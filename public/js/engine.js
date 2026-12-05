@@ -208,6 +208,21 @@ export function applyRoll(state, value) {
 }
 
 /** Move token `tokenIdx` of the current player by the rolled dice. */
+/**
+ * A human's roll: if exactly one move is possible (e.g. a lone token), it is played automatically
+ * so nobody has to tap the only choice. Used by every game type (offline, online, party).
+ */
+export function applyHumanRoll(state, value) {
+  const events = applyRoll(state, value);
+  if (state.phase === 'move') {
+    const moves = legalMoves(state);
+    const color = currentPlayer(state).color;
+    // One possible move — or several identical ones (e.g. four tokens in the yard) — needs no choice.
+    if (moves.length && new Set(moves.map((i) => state.tokens[color][i])).size === 1) events.push(...applyMove(state, moves[0]));
+  }
+  return events;
+}
+
 export function applyMove(state, tokenIdx) {
   if (state.phase !== 'move') throw new Error('Not time to move');
   const player = currentPlayer(state);

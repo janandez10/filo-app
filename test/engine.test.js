@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  TRACK, HOME_COLUMN, START, FINISH, JAIL, createGame, applyRoll, applyMove, legalMoves, eliminate, autoStep, currentPlayer,
+  TRACK, HOME_COLUMN, START, FINISH, JAIL, createGame, applyRoll, applyHumanRoll, applyMove, legalMoves, eliminate, autoStep, currentPlayer,
 } from '../public/js/engine.js';
 
 const two = () => createGame({ players: [{ id: 1, name: 'A' }, { id: 2, name: 'B' }] });
@@ -249,4 +249,29 @@ test('normal mode AI games finish', () => {
     while (s.phase !== 'over' && steps < 20000) { autoStep(s, rand); steps++; }
     assert.equal(s.phase, 'over');
   }
+});
+
+test('a lone movable token moves automatically after the roll (both modes)', () => {
+  for (const rules of ['normal', 'hard']) {
+    const s = createGame({ players: [{ id: 1, name: 'A' }, { id: 2, name: 'B' }], rules });
+    s.tokens.red = [5, -1, -1, -1];                 // only one token can move on a 3
+    const ev = applyHumanRoll(s, 3);
+    assert.equal(s.tokens.red[0], 8);
+    assert.ok(ev.some((e) => e.type === 'move'));
+    assert.equal(currentPlayer(s).color, 'yellow');
+  }
+});
+
+test('with two possible moves the player still chooses', () => {
+  const s = two();
+  s.tokens.red = [5, 9, -1, -1];
+  applyHumanRoll(s, 3);
+  assert.equal(s.phase, 'move');
+  assert.deepEqual(legalMoves(s), [0, 1]);
+});
+
+test('a 6 with the whole team in the yard enters a token automatically', () => {
+  const s = two();
+  applyHumanRoll(s, 6);
+  assert.equal(s.tokens.red.filter((p) => p === 0).length, 1, 'one token entered');
 });

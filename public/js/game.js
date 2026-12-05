@@ -1,5 +1,5 @@
 import {
-  createGame, applyRoll, applyMove, autoStep, chooseAIMove, legalMoves, currentPlayer,
+  createGame, applyRoll, applyHumanRoll, applyMove, autoStep, chooseAIMove, legalMoves, currentPlayer,
   progressPercent, cloneState, FINISH, TURN_SECONDS,
 } from './engine.js';
 import { BoardView, Dice, HEX } from './board.js';
@@ -372,7 +372,7 @@ export class OfflineController {
 
   roll() {
     if (this.state.phase !== 'roll' || currentPlayer(this.state).isBot) return;
-    this.push(applyRoll(this.state, 1 + Math.floor(secureRand() * 6)));
+    this.push(applyHumanRoll(this.state, 1 + Math.floor(secureRand() * 6)));
   }
 
   move(i) {

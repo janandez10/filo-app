@@ -15,7 +15,7 @@ import { config } from './config.js';
 import { one, tx, now, getUser, publicUser } from './db.js';
 import { currentSeason } from './season.js';
 import {
-  createGame, applyRoll, applyMove, eliminate, chooseAIMove, legalMoves, currentPlayer,
+  createGame, applyRoll, applyHumanRoll, applyMove, eliminate, chooseAIMove, legalMoves, currentPlayer,
 } from '../public/js/engine.js';
 
 const MODES = {
@@ -136,7 +136,7 @@ class Room {
     this.timeouts[userId] = 0;
     try {
       if (msg.t === 'roll' && this.state.phase === 'roll') {
-        this.push(applyRoll(this.state, crypto.randomInt(1, 7)));
+        this.push(applyHumanRoll(this.state, crypto.randomInt(1, 7)));
       } else if (msg.t === 'move' && this.state.phase === 'move') {
         const token = Number(msg.token);
         if (!legalMoves(this.state).includes(token)) throw new Error('Illegal move');
