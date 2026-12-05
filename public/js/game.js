@@ -428,6 +428,7 @@ export class OnlineController {
     this.me = me;
     this.onExit = onExit;
     this.room = match.room;
+    this.rules = match.room.rules === 'hard' ? 'hard' : 'normal';
     this.myColors = new Set(match.you ? [match.you] : []);
     this.canEmote = true;
     this.meta = this.metaFor(match.room);
@@ -439,7 +440,7 @@ export class OnlineController {
 
   metaFor(room) {
     const series = room.bestOf > 1 ? ` · Game ${room.gameNo}` : '';
-    return { title: room.label, sub: `Stake ${fmt(room.stake)} · Win ${fmt(room.payout)}${series}` };
+    return { title: room.label, sub: `${room.rules === 'hard' ? 'Hard' : 'Normal'} · Stake ${fmt(room.stake)} · Win ${fmt(room.payout)}${series}` };
   }
 
   mount(container, opts) {

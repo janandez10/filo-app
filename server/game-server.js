@@ -3,7 +3,7 @@
  *
  * Client → server:
  *   {t:'setStake', stake}  — the stake you are open to play for (shown next to your name in the lobby)
- *   {t:'queue', mode:'quick'|'party'|'knockout', stake, players?:2|3|4 (party)} {t:'cancelQueue'}
+ *   {t:"queue", mode:"quick"|"party"|"knockout", stake, players?:2|3|4 (party), rules?:"normal"|"hard"} {t:'cancelQueue'}
  *   {t:'challenge', to:userId}  — played at the opponent's stake   {t:'challengeReply', id, accept}
  *   {t:'roll'}  {t:'move', token}  {t:'leave'}  {t:'emote', e}
  * Server → client:
@@ -27,10 +27,11 @@ const EMOTES = ['😀', '😂', '😎', '😡', '😭', '👍', '🔥', '🎲', 
 const MAX_TIMEOUTS = 3;
 
 class Room {
-  constructor(lobby, { mode, stake, userIds }) {
+  constructor(lobby, { mode, stake, userIds, rules }) {
     this.lobby = lobby;
     this.id = crypto.randomUUID();
     this.mode = mode;
+    this.rules = rules === 'hard' ? 'hard' : 'normal';
     this.def = MODES[mode];
     this.stake = stake;
     this.members = userIds.map((id) => ({ id, username: lobby.nameOf(id) }));
@@ -75,7 +76,7 @@ class Room {
     this.gameNo++;
     // Rotate seats each game of a series so nobody always starts.
     const order = this.members.map((_, i) => this.members[(i + this.gameNo - 1) % this.members.length]);
-    this.state = createGame({ players: order.map((m) => ({ id: m.id, name: m.username })), target: this.def.target });
+    this.state = createGame({ players: order.map((m) => ({ id: m.id, name: m.username })), target: this.def.target, rules: this.rules });
     this.timeouts = Object.fromEntries(this.members.map((m) => [m.id, 0]));
     this.schedule();
     this.broadcast({ t: 'match', room: this.info(), state: this.state, deadline: this.deadline, events: [] }, true);
@@ -83,7 +84,7 @@ class Room {
 
   info() {
     return {
-      id: this.id, mode: this.mode, label: this.def.label, stake: this.stake, pot: this.pot, payout: this.payout,
+      id: this.id, mode: this.mode, rules: this.rules, label: this.def.label, stake: this.stake, pot: this.pot, payout: this.payout,
       bestOf: this.def.bestOf, gameNo: this.gameNo, seriesWins: this.seriesWins,
       players: this.state ? this.state.players.map((p) => ({ id: p.id, name: p.name, color: p.color, av: this.lobby.avOf(p.id) })) : [],
     };
@@ -265,9 +266,9 @@ class Lobby {
   tables() {
     const out = [];
     for (const [key, list] of this.queues) {
-      const m = /^party(\d):(\d+)$/.exec(key);
+      const m = /^party(\d)(normal|hard):(\d+)$/.exec(key);
       if (!m || !list.length) continue;
-      out.push({ key, mode: 'party', size: Number(m[1]), stake: Number(m[2]), waiting: list.length, host: list[0], hostName: this.nameOf(list[0]), hostAv: this.avOf(list[0]), members: [...list] });
+      out.push({ key, mode: 'party', size: Number(m[1]), rules: m[2], stake: Number(m[3]), waiting: list.length, host: list[0], hostName: this.nameOf(list[0]), hostAv: this.avOf(list[0]), members: [...list] });
     }
     return out;
   }
@@ -386,9 +387,9 @@ class Lobby {
     }
     switch (msg.t) {
       case 'setStake': return this.setStake(userId, Number(msg.stake));
-      case 'queue': return this.enqueue(userId, msg.mode, Number(msg.stake), msg.players);
+      case 'queue': return this.enqueue(userId, msg.mode, Number(msg.stake), msg.players, msg.rules);
       case 'cancelQueue': this.leaveQueue(userId); return this.sendTo(userId, { t: 'unqueued' });
-      case 'challenge': return this.challenge(userId, Number(msg.to));
+      case 'challenge': return this.challenge(userId, Number(msg.to), msg.rules);
       case 'challengeReply': return this.reply(userId, msg.id, !!msg.accept);
       case 'cancelChallenge':
         for (const [id, c] of this.challenges) if (c.from === userId) this.closeChallenge(id, 'cancelled');
@@ -413,7 +414,8 @@ class Lobby {
     return null;
   }
 
-  async enqueue(userId, mode, stake, players) {
+  async enqueue(userId, mode, stake, players, rulesIn) {
+    const rules = rulesIn === 'hard' ? 'hard' : 'normal';
     if (!MODES[mode] || !this.validStake(stake)) return this.sendTo(userId, { t: 'error', msg: 'Invalid match type' });
     const err = await this.canPlay(userId, stake);
     if (err) return this.sendTo(userId, { t: 'error', msg: err });
@@ -421,18 +423,18 @@ class Lobby {
     this.leaveQueue(userId);
     // Party: the player picks a table of 2, 3 or 4; it starts as soon as that many have joined.
     const size = mode === 'party' ? Math.min(4, Math.max(2, Math.floor(Number(players)) || 4)) : MODES[mode].size;
-    const key = `${mode}${size}:${stake}`;
+    const key = `${mode}${size}${rules}:${stake}`;
     const list = this.queues.get(key) || [];
     list.push(userId);
     this.queues.set(key, list);
     this.userQueue.set(userId, key);
-    this.sendTo(userId, { t: 'queued', mode, stake, waiting: list.length, size });
+    this.sendTo(userId, { t: 'queued', mode, rules, stake, waiting: list.length, size });
     if (list.length >= size) {
       const ids = list.splice(0, size);
       ids.forEach((id) => this.userQueue.delete(id));
-      await this.startRoom(mode, stake, ids);
+      await this.startRoom(mode, stake, ids, rules);
     } else {
-      list.forEach((id) => this.sendTo(id, { t: 'queued', mode, stake, waiting: list.length, size }));
+      list.forEach((id) => this.sendTo(id, { t: 'queued', mode, rules, stake, waiting: list.length, size }));
     }
     this.presenceSoon();
   }
@@ -447,12 +449,12 @@ class Lobby {
     this.presenceSoon();
   }
 
-  async startRoom(mode, stake, ids) {
+  async startRoom(mode, stake, ids, rules) {
     if (ids.some((id) => this.userRoom.has(id))) {
       ids.forEach((id) => this.sendTo(id, { t: 'error', msg: 'Match cancelled: a player is already in another match' }));
       return;
     }
-    const room = new Room(this, { mode, stake, userIds: ids });
+    const room = new Room(this, { mode, stake, userIds: ids, rules });
     ids.forEach((id) => this.userRoom.set(id, room));
     this.rooms.set(room.id, room);
     this.presenceSoon();
@@ -464,7 +466,8 @@ class Lobby {
   }
 
   /** Tap a player in the lobby → challenge them at THEIR listed stake. Always a single Quick Play game. */
-  async challenge(from, to) {
+  async challenge(from, to, rulesIn) {
+    const rules = rulesIn === 'hard' ? 'hard' : 'normal';
     if (!to || from === to) return;
     const stake = this.userStake.get(to);
     if (!this.isOnline(to) || this.isBusy(to) || !stake) return this.sendTo(from, { t: 'error', msg: 'That player is not available right now' });
@@ -474,11 +477,11 @@ class Lobby {
     if (err) return this.sendTo(from, { t: 'error', msg: err });
     const id = crypto.randomUUID();
     const mode = 'quick';
-    const c = { id, from, to, stake, mode, timer: setTimeout(() => this.closeChallenge(id, 'expired'), 30_000) };
+    const c = { id, from, to, stake, mode, rules, timer: setTimeout(() => this.closeChallenge(id, 'expired'), 30_000) };
     this.challenges.set(id, c);
     const fromU = this.users.get(from);
     const toU = this.users.get(to);
-    this.sendTo(to, { t: 'challengeIn', id, from: { id: from, username: fromU.username, fullName: fromU.fullName, av: fromU.av || 0 }, stake, mode, label: MODES[mode].label, expiresIn: 30 });
+    this.sendTo(to, { t: 'challengeIn', id, from: { id: from, username: fromU.username, fullName: fromU.fullName, av: fromU.av || 0 }, stake, mode, rules, label: MODES[mode].label, expiresIn: 30 });
     this.sendTo(from, { t: 'challengeOut', id, to: { id: to, username: toU.username, fullName: toU.fullName }, stake, mode, expiresIn: 30 });
   }
 
@@ -507,7 +510,7 @@ class Lobby {
     this.leaveQueue(c.to);
     this.sendTo(c.from, { t: 'challengeClosed', id, reason: 'accepted' });
     this.sendTo(c.to, { t: 'challengeClosed', id, reason: 'accepted' });
-    await this.startRoom(c.mode, c.stake, [c.from, c.to]);
+    await this.startRoom(c.mode, c.stake, [c.from, c.to], c.rules);
   }
 }
 

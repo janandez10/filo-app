@@ -239,3 +239,21 @@ test('party table of 3 starts when three players join', async () => {
   assert.equal(m.room.pot, 600);
   for (const w of ws) w.ws.close();
 });
+
+test('game mode (rules) is applied to online matches and only same-mode players are paired', async () => {
+  const ps = [];
+  for (const [i, n] of ['Hard One', 'Norm Two', 'Hard Three'].entries()) ps.push(await signUp(n, `rules${i}${uniq}@example.com`, `${['075', '070', '078'][i]}${String(7000000 + (uniq % 1000000) + i).slice(-7)}`));
+  const ws = [];
+  for (const p of ps) { const w = await openWs(p.cookie); await w.next((m) => m.t === 'hello'); ws.push(w); }
+  ws[0].send({ t: 'queue', mode: 'quick', stake: 200, rules: 'hard' });
+  await ws[0].next((m) => m.t === 'queued');
+  ws[1].send({ t: 'queue', mode: 'quick', stake: 200, rules: 'normal' });
+  const q1 = await ws[1].next((m) => m.t === 'queued');
+  assert.equal(q1.rules, 'normal');
+  assert.equal(q1.waiting, 1, 'a Normal player is not paired with a Hard one');
+  ws[2].send({ t: 'queue', mode: 'quick', stake: 200, rules: 'hard' });
+  const m = await ws[2].next((x) => x.t === 'match');
+  assert.equal(m.room.rules, 'hard');
+  assert.equal(m.state.rules, 'hard');
+  for (const w of ws) w.ws.close();
+});

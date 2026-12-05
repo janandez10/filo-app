@@ -146,7 +146,7 @@ function showChallenge(m) {
   if (ctx.route === 'game') { socket.send({ t: 'challengeReply', id: m.id, accept: false }); return; }
   challengeModal?.close();
   challengeModal = modal(`<h2>Challenge!</h2>
-    <p><b class="gold">${esc(m.from.fullName || m.from.username)}</b> wants to play you for <b>${fmt(m.stake)}</b> coins.</p>
+    <p><b class="gold">${esc(m.from.fullName || m.from.username)}</b> wants to play you for <b>${fmt(m.stake)}</b> coins in <b>${m.rules === 'hard' ? 'Hard' : 'Normal'}</b> mode.</p>
     <p class="muted">Winner takes <b class="gold">${fmt(Math.floor(m.stake * 2 * (1 - ctx.config.houseFeePercent / 100)))}</b>.</p>
     <p class="muted" data-left>Expires in 30s</p>
     <div class="modal-actions"><button class="btn" data-no>Decline</button><button class="btn btn-red" data-yes>Accept</button></div>`,
@@ -202,18 +202,30 @@ const ICON = {
 const getRules = () => { try { return localStorage.getItem('ll_rules') === 'hard' ? 'hard' : 'normal'; } catch { return 'normal'; } };
 const setRules = (r) => { try { localStorage.setItem('ll_rules', r); } catch { /* private mode */ } };
 
+/** The two fixed game-mode buttons. One choice changes every game: offline, online matches, party tables and challenges. */
 const rulesBar = () => {
   const cur = getRules();
-  const opt = (id, name, hint) => `<button class="rule-opt ${cur === id ? 'on' : ''}" data-rules="${id}"><b>${name}</b><small>${hint}</small></button>`;
+  const opt = (id, name, hint) => `<button class="rule-opt ${cur === id ? 'on' : ''}" data-rules="${id}" aria-pressed="${cur === id}"><b>${name}</b><small>${hint}</small></button>`;
   return `<div class="rule-bar glass" role="group" aria-label="Game mode">
     ${opt('normal', 'Normal', 'Classic · ★ safe squares')}
     ${opt('hard', 'Hard', 'No safe squares · jail · blocks')}
   </div>`;
 };
 
+document.addEventListener('click', (e) => {
+  const b = e.target.closest?.('[data-rules]');
+  if (!b) return;
+  const next = b.dataset.rules === 'hard' ? 'hard' : 'normal';
+  if (getRules() === next) return;
+  setRules(next);
+  document.querySelectorAll('[data-rules]').forEach((x) => { const on = x.dataset.rules === next; x.classList.toggle('on', on); x.setAttribute('aria-pressed', String(on)); });
+  if (ctx.queued && ctx.queued.rules !== next) { socket.send({ t: 'cancelQueue' }); toast(`Switched to ${next === 'hard' ? 'Hard' : 'Normal'} mode — queue cancelled`); }
+  else toast(`${next === 'hard' ? 'Hard' : 'Normal'} mode`);
+  if (ctx.route === 'online') refreshChrome();
+});
+
 const offlineTiles = () => `
   <h3 class="sec-title"><span>✦</span> Offline modes</h3>
-  ${rulesBar()}
   <section class="home-offline">
     <button class="tile" data-offline="vs"><i class="tile-ico">${ICON.robot}</i><b>Vs Computer</b><small>You vs 1, 2 or 3 computers</small></button>
     <button class="tile" data-offline="pass"><i class="tile-ico">${ICON.group}</i><b>Pass &amp; Play</b><small>2–4 friends · one device</small></button>
@@ -231,6 +243,7 @@ function homeScreen() {
       <span class="chip-coin"><i class="coin"></i>${fmt(u.coins)}</span>
       <span class="chip-cup">${ICON.trophy}${fmt(u.wins)}</span>
     </header>
+    ${rulesBar()}
     <section class="glass hero is-button" data-online role="button" tabindex="0">
       <h2 class="hero-title">${ICON.group}<span>Play Online</span></h2>
       <p>Real players · live coin stakes · winner takes the pot</p>
@@ -270,12 +283,6 @@ function wireHome() {
   $('[data-profile]', app)?.addEventListener('click', profileModal);
   app.querySelectorAll('[data-online]').forEach((el) => el.addEventListener('click', (e) => { e.stopPropagation(); ctx.go('online'); }));
   app.querySelectorAll('[data-soon]').forEach((b) => { b.onclick = () => toast(`${b.dataset.soon} are coming soon`); });
-  app.querySelectorAll('[data-rules]').forEach((b) => {
-    b.onclick = () => {
-      setRules(b.dataset.rules);
-      app.querySelectorAll('[data-rules]').forEach((x) => x.classList.toggle('on', x === b));
-    };
-  });
   app.querySelectorAll('[data-offline]').forEach((b) => { b.onclick = () => startOffline(b.dataset.offline); });
   app.querySelectorAll('[data-modal]').forEach((b) => { b.onclick = () => MODALS[b.dataset.modal](); });
   app.querySelectorAll('[data-retry]').forEach((b) => { b.onclick = retryServer; });
@@ -321,6 +328,7 @@ function offlineHomeScreen() {
       <p>Can't reach the Ludo League server. Check your internet connection to log in and play real players.</p>
       <div class="hero-row"><button class="pill" data-retry>Retry</button></div>
     </section>
+    ${rulesBar()}
     ${offlineTiles()}
     ${navBar(false)}`;
   wireHome();
@@ -334,6 +342,7 @@ function lobbyScreen() {
   const myStake = () => ctx.myStake || ctx.config.stakes[0];
   const initial = (n) => esc((n || '?').trim()[0].toUpperCase());
   app.innerHTML = `
+    ${rulesBar()}
     <section class="lobby">
       <div class="lobby-col col-left">
         <button class="btn btn-block" data-back>Back to lobby</button>
@@ -408,7 +417,7 @@ function lobbyScreen() {
     const tables = (ctx.presence.tables || []).filter((t) => !t.members.includes(ctx.user.id));
     box.innerHTML = ctx.queued ? '' : tables.map((t) => `<button class="party-call" data-join-table="${esc(t.key)}">
         <span class="pc-ava">${avatarHtml({ id: t.host, av: t.hostAv, name: t.hostName })}</span>
-        <span><b>${esc(t.hostName)} needs players</b><small>Party · ${t.size} players · ${fmt(t.stake)} coins · ${t.waiting}/${t.size} joined</small></span>
+        <span><b>${esc(t.hostName)} needs players</b><small>Party · ${t.rules === 'hard' ? 'Hard' : 'Normal'} · ${t.size} players · ${fmt(t.stake)} coins · ${t.waiting}/${t.size} joined</small></span>
         <span class="go">JOIN</span></button>`).join('');
   };
 
@@ -439,12 +448,12 @@ function lobbyScreen() {
     } else if (t.dataset.queue) {
       const s = Number(t.dataset.stake || myStake());
       if (ctx.user.coins < s) return toast(`You need ${fmt(s)} coins — deposit with Mobile Money to play`, 'error');
-      socket.send({ t: 'queue', mode: t.dataset.queue, stake: s, players: Number(t.dataset.players) || undefined });
+      socket.send({ t: 'queue', mode: t.dataset.queue, stake: s, players: Number(t.dataset.players) || undefined, rules: getRules() });
     } else if (t.dataset.joinTable) {
       const tb = (ctx.presence.tables || []).find((x) => x.key === t.dataset.joinTable);
       if (!tb) return toast('That table has already started', 'error');
       if (ctx.user.coins < tb.stake) return toast(`You need ${fmt(tb.stake)} coins — deposit with Mobile Money to join`, 'error');
-      socket.send({ t: 'queue', mode: 'party', stake: tb.stake, players: tb.size });
+      socket.send({ t: 'queue', mode: 'party', stake: tb.stake, players: tb.size, rules: tb.rules || 'normal' });
     } else if (t.hasAttribute('data-cancel')) socket.send({ t: 'cancelQueue' });
     else if (t.dataset.challenge) {
       const p = ctx.presence.players.find((x) => x.id === Number(t.dataset.challenge));
@@ -470,9 +479,9 @@ function confirmPlay(p) {
   if (ctx.user.coins < p.stake) return toast(`You need ${fmt(p.stake)} coins to play ${name} — deposit with Mobile Money first`, 'error');
   const m = modal(`<h2>Play ${esc(name)}?</h2>
     <p>Stake <b class="gold">${fmt(p.stake)}</b> coins each · winner takes <b class="gold">${fmt(win)}</b>.</p>
-    <p class="muted">One game. ${esc(name)} has 30 seconds to accept.</p>
+    <p class="muted">One game · <b>${getRules() === 'hard' ? 'Hard' : 'Normal'}</b> mode. ${esc(name)} has 30 seconds to accept.</p>
     <div class="modal-actions"><button class="btn" data-close>Cancel</button><button class="btn btn-red" data-go>Continue</button></div>`);
-  $('[data-go]', m.el).onclick = () => { socket.send({ t: 'challenge', to: p.id }); m.close(); };
+  $('[data-go]', m.el).onclick = () => { socket.send({ t: 'challenge', to: p.id, rules: getRules() }); m.close(); };
 }
 
 /* ------------------------------------------------------------------ */
@@ -535,14 +544,14 @@ const MODALS = {
         <li>Roll a <b>6</b> to bring a token out onto your start square.</li>
         <li>Rolling a 6, capturing a token, or getting a token home earns another roll.</li>
         <li>Too many 6s in a row lose the turn (3 in Normal, 4 in Hard).</li></ul>
-      <h4>Game modes (offline games — pick one on the home screen)</h4>
+      <h4>Game modes</h4>
       <p><b>Normal</b>: classic Ludo. Start squares and ★ squares are safe, a captured token goes straight back to its yard, and two tokens of one colour on a square can't be captured by a single move. Three 6s in a row lose the turn.</p>
       <p><b>Hard</b>: the same board with restrictions:</p><ul>
         <li>No square is safe — you can capture anywhere, even on a start square.</li>
         <li>A captured token goes to <b>jail</b> (the small barred square by its yard). Roll a <b>6</b> to free it back into the yard, then another <b>6</b> to bring it out.</li>
         <li>Two or three tokens of one colour on a square form a block. To land on or pass a block of <b>2</b> you need two 6s in a row, then your move (6,6 + any number). For a block of <b>3</b> you need three 6s in a row. Landing on a block captures every token in it at once.</li>
         <li>Four 6s in a row lose the turn.</li></ul>
-      <p class="muted">Online matches use Hard rules.</p>
+      <p class="muted">The Normal / Hard buttons at the top of the home and Play Online screens apply to every game — offline, online matches, party tables and challenges.</p>
       <h4>Finishing</h4><p>You need the exact number to reach home.</p>
       <h4>Online play</h4><ul>
         <li>Each player stakes coins. The winner takes the pot minus a ${ctx.config.houseFeePercent}% house fee.</li>
