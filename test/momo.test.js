@@ -36,7 +36,7 @@ before(async () => {
   mockPort = mock.address().port;
   proc = spawn(process.execPath, ['--no-warnings', 'server/index.js'], {
     env: {
-      ...process.env, PORT: String(PORT), HOST: '127.0.0.1', NODE_ENV: 'test', DEV_EXPOSE_CODES: 'true', EMAIL_MX_CHECK: 'false',
+      ...process.env, PORT: String(PORT), HOST: '127.0.0.1', NODE_ENV: 'test', DEV_EXPOSE_CODES: 'true', EMAIL_MX_CHECK: 'false', WELCOME_COINS: '0',
       DB_PATH: path.join(tmp, 't.db'), APP_SECRET: 's', ADMIN_KEY: 'adm', SMTP_HOST: '', BREVO_API_KEY: '', DATABASE_URL: '',
       MOMO_ENV: 'sandbox', MOMO_BASE_URL: `http://127.0.0.1:${mockPort}`,
       MOMO_COLLECTION_SUB_KEY: 'k', MOMO_COLLECTION_USER: 'u', MOMO_COLLECTION_KEY: 'a',

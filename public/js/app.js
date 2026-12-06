@@ -25,13 +25,11 @@ const ctx = {
 const LAST_USER_KEY = 'll_last_user';
 function cacheUser(u) {
   if (!u?.username) return;
-  const v = JSON.stringify({ username: u.username, fullName: u.fullName || '' });
-  try { localStorage.setItem(LAST_USER_KEY, v); } catch { /* storage unavailable */ }
-  try { window.LudoApp?.saveUser?.(v); } catch { /* not in the app */ }
+  try { localStorage.setItem(LAST_USER_KEY, JSON.stringify({ username: u.username, fullName: u.fullName || '' })); } catch { /* storage unavailable */ }
 }
 function readCachedUser() {
   try {
-    const v = JSON.parse(localStorage.getItem(LAST_USER_KEY) || window.LudoApp?.lastUser?.() || 'null');
+    const v = JSON.parse(localStorage.getItem(LAST_USER_KEY) || 'null');
     return v && typeof v.username === 'string' && v.username ? v : null;
   } catch { return null; }
 }
@@ -304,36 +302,19 @@ const OFFLINE_CONFIG = {
 function enterOfflineMode() {
   ctx.config = ctx.config || OFFLINE_CONFIG;
   const last = readCachedUser();
-  // Always open: a returning player is greeted by name, anyone else plays as a guest. Only Play Online needs the server.
-  ctx.offline = true;
-  ctx.user = { username: last?.username || 'player', fullName: last?.fullName || 'Player', coins: null, offline: true };
+  if (last) {
+    ctx.offline = true;
+    ctx.user = { username: last.username, fullName: last.fullName, coins: null, offline: true };
+  } else {
+    ctx.serverDown = true;
+    ctx.user = null;
+  }
 }
 
-let connecting = false;
-/** Play Online from the offline home: contact the server now (it may be asleep and need up to a minute). */
-async function retryServer() {
-  if (window.LudoApp?.connect) return window.LudoApp.connect();
-  if (connecting) return;
-  if (navigator.onLine === false) { toast('No internet connection — Play Online needs the internet', 'err'); return; }
-  connecting = true;
-  const btns = [...document.querySelectorAll('[data-retry]')];
-  const label = btns.map((b) => b.textContent);
-  btns.forEach((b) => { b.disabled = true; b.textContent = 'Connecting…'; });
-  toast('Connecting to the server — it can take up to a minute to wake up');
-  const until = Date.now() + 80_000;
-  while (Date.now() < until) {
-    try {
-      const ctl = new AbortController();
-      const t = setTimeout(() => ctl.abort(), 8000);
-      const r = await fetch('/api/config', { signal: ctl.signal, cache: 'no-store' });
-      clearTimeout(t);
-      if (r.ok) { location.hash = ''; location.reload(); return; }
-    } catch { /* still asleep */ }
-    await new Promise((res) => setTimeout(res, 3000));
-  }
-  connecting = false;
-  btns.forEach((b, i) => { b.disabled = false; b.textContent = label[i]; });
-  toast('Couldn’t connect right now — try again in a moment', 'err');
+function retryServer() {
+  if (window.LudoApp) return window.LudoApp.reconnect();
+  location.hash = '';
+  location.reload();
 }
 
 function offlineHomeScreen() {
@@ -344,8 +325,8 @@ function offlineHomeScreen() {
     </header>
     <section class="glass hero">
       <h2 class="hero-title">${ICON.group}<span>Play Online</span></h2>
-      <p>Real players · live coin stakes · winner takes the pot. Needs an internet connection.</p>
-      <div class="hero-row"><button class="pill" data-retry>Play now</button><span class="pawns"><i class="pawn p1"></i><i class="pawn p2"></i></span></div>
+      <p>Can't reach the Ludo League server. Check your internet connection to log in and play real players.</p>
+      <div class="hero-row"><button class="pill" data-retry>Retry</button></div>
     </section>
     ${rulesBar()}
     ${offlineTiles()}
@@ -985,15 +966,10 @@ window.__llLock = showLock;
   setTimeout(hide, 6000); // never leave it up if the app is slow to load
 })();
 
-// Browser installs: cache the app shell so it opens (and plays offline) even when the server is asleep.
-if ('serviceWorker' in navigator && !window.LudoApp && location.protocol === 'https:') {
-  window.addEventListener('load', () => navigator.serviceWorker.register('/sw.js').catch(() => {}));
-}
-
 (async function boot() {
   app.innerHTML = '<div style="min-height:100dvh;display:grid;place-items:center"><span class="spinner"></span></div>';
   try {
-    ctx.config = await Promise.race([api.get('/api/config'), new Promise((_, rej) => setTimeout(() => rej(new Error('slow')), 5000))]);
+    ctx.config = await api.get('/api/config');
   } catch {
     enterOfflineMode();
     render();

@@ -51,7 +51,7 @@ export const config = {
     atSenderId: env.AT_SENDER_ID || '',
   },
   game: {
-    welcomeCoins: int(env.WELCOME_COINS, 0),   // balance comes only from Mobile Money deposits and winnings
+    welcomeCoins: int(env.WELCOME_COINS, 3500), // one-time bonus when a new account verifies
     dailyCoins: int(env.DAILY_COINS, 0),
     houseFeePercent: int(env.HOUSE_FEE_PERCENT, 10),
     // Mobile Money provider fee on deposits. It is added on top, so the player's balance gets the full amount they chose.

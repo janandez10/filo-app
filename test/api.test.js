@@ -19,7 +19,7 @@ before(async () => {
   proc = spawn(process.execPath, ['--no-warnings', 'server/index.js'], {
     env: {
       ...process.env, PORT: String(PORT), HOST: '127.0.0.1', NODE_ENV: 'test', DEV_EXPOSE_CODES: 'true',
-      EMAIL_MX_CHECK: 'false', DB_PATH: path.join(tmp, 'test.db'), APP_SECRET: 'test-secret',
+      EMAIL_MX_CHECK: 'false', WELCOME_COINS: '0', DB_PATH: path.join(tmp, 'test.db'), APP_SECRET: 'test-secret',
       SMTP_HOST: '', AT_API_KEY: '', ADMIN_KEY: 'adm',
     },
     stdio: ['ignore', 'pipe', 'pipe'],
