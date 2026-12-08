@@ -543,14 +543,14 @@ const MODALS = {
         <li>You have <b>20 seconds</b> per turn. If time runs out, your turn is auto-played. Three timeouts in a row forfeit an online match.</li>
         <li>Roll a <b>6</b> to bring a token out onto your start square.</li>
         <li>Rolling a 6, capturing a token, or getting a token home earns another roll.</li>
-        <li>Too many 6s in a row lose the turn (3 in Normal, 4 in Hard).</li></ul>
+        <li>Three 6s in a row lose the turn.</li></ul>
       <h4>Game modes</h4>
       <p><b>Normal</b>: classic Ludo. Start squares and ★ squares are safe, a captured token goes straight back to its yard, and two tokens of one colour on a square can't be captured by a single move. Three 6s in a row lose the turn.</p>
       <p><b>Hard</b>: the same board with restrictions:</p><ul>
         <li>No square is safe — you can capture anywhere, even on a start square.</li>
         <li>A captured token goes to <b>jail</b> (the small barred square by its yard). Roll a <b>6</b> to free it back into the yard, then another <b>6</b> to bring it out.</li>
-        <li>Two or three tokens of one colour on a square form a block. To land on or pass a block of <b>2</b> you need two 6s in a row, then your move (6,6 + any number). For a block of <b>3</b> you need three 6s in a row. Landing on a block captures every token in it at once.</li>
-        <li>Four 6s in a row lose the turn.</li></ul>
+        <li>Blocks give no protection: a token can pass over two or three tokens on a square, and landing on them captures every token there at once.</li>
+        <li>Three 6s in a row lose the turn.</li></ul>
       <p class="muted">The Normal / Hard buttons at the top of the home and Play Online screens apply to every game — vs computer, pass &amp; play, online matches, party tables and challenges.</p>
       <h4>Finishing</h4><p>You need the exact number to reach home.</p>
       <h4>Online play</h4><ul>

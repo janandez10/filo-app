@@ -88,13 +88,15 @@ test('knockout: first token home wins', () => {
   assert.equal(s.winner, 'red');
 });
 
-test('four sixes in a row forfeit the turn', () => {
-  const s = two();
-  s.tokens.red[0] = 0;
-  for (let i = 0; i < 3; i++) { applyRoll(s, 6); applyMove(s, 0); }
-  const ev = applyRoll(s, 6);
-  assert.ok(ev.some((e) => e.type === 'threeSixes'));
-  assert.equal(currentPlayer(s).color, 'yellow');
+test('three sixes in a row forfeit the turn (both modes)', () => {
+  for (const rules of ['normal', 'hard']) {
+    const s = createGame({ players: [{ id: 1, name: 'A' }, { id: 2, name: 'B' }], rules });
+    s.tokens.red[0] = 0;
+    for (let i = 0; i < 2; i++) { applyRoll(s, 6); applyMove(s, 0); }
+    const ev = applyRoll(s, 6);
+    assert.ok(ev.some((e) => e.type === 'threeSixes'));
+    assert.equal(currentPlayer(s).color, 'yellow');
+  }
 });
 
 test('elimination leaves the last player as winner', () => {
@@ -121,61 +123,41 @@ test('sixes that are not consecutive do not lose the turn', () => {
   applyRoll(s, 6); applyMove(s, 0);
   applyRoll(s, 3);                            // not a six: streak resets
   assert.equal(s.sixes, 0);
-  assert.equal(s.power, 2, 'but the roll still carries the power of the two sixes before it');
   applyMove(s, 0);
   assert.equal(currentPlayer(s).color, 'yellow');
 });
 
 // Red block of `n` tokens on red position 15 (cell 15). Yellow token at position 41-d is d squares behind it.
-const blockGame = (n, d, dice, power) => {
+const blockGame = (n, d, dice) => {
   const s = two();
   for (let i = 0; i < n; i++) s.tokens.red[i] = 15;
   s.tokens.yellow[0] = 41 - d;
-  s.turn = 1; s.phase = 'move'; s.dice = dice; s.sixes = 0; s.power = power;
+  s.turn = 1; s.phase = 'move'; s.dice = dice; s.sixes = 0;
   return s;
 };
 
-test('a block of two cannot be landed on or passed without two sixes of power', () => {
-  let s = blockGame(2, 3, 3, 0);
-  assert.deepEqual(legalMoves(s), [], 'cannot land on the block');
-  s = blockGame(2, 3, 5, 1);
-  assert.deepEqual(legalMoves(s), [], 'cannot pass the block with one six');
-  s = blockGame(2, 3, 5, 2);
-  assert.deepEqual(legalMoves(s), [0], 'after 6,6 any roll may pass');
-  s.tokens.yellow[1] = 20; // an unrelated token far away is unaffected by the block
-  assert.ok(legalMoves(blockGame(2, 3, 3, 0)).length === 0);
-});
-
-test('6,6 then n captures a block of two at once', () => {
-  const s = blockGame(2, 3, 3, 2);
+test('hard mode: a token lands on a block of two and captures both at once', () => {
+  const s = blockGame(2, 3, 3);
+  assert.deepEqual(legalMoves(s), [0]);
   const ev = applyMove(s, 0);
   assert.equal(ev.filter((e) => e.type === 'capture').length, 2);
   assert.equal(s.tokens.red[0], JAIL);
   assert.equal(s.tokens.red[1], JAIL);
 });
 
-test('a block of three needs three sixes', () => {
-  assert.deepEqual(legalMoves(blockGame(3, 4, 4, 2)), []);
-  const s = blockGame(3, 4, 4, 3);
+test('hard mode: a block of three is captured at once too', () => {
+  const s = blockGame(3, 4, 4);
   const ev = applyMove(s, 0);
   assert.equal(ev.filter((e) => e.type === 'capture').length, 3);
 });
 
-test('rolling 6,6 then 5 through applyRoll lets a token pass a block of two', () => {
-  const s = two();
-  s.tokens.red = [0, 0, -1, -1];                 // red block on cell 0
-  s.tokens.yellow = [20, 5, -1, -1];             // yellow 20 = cell 46, six squares behind; token 1 is free to move
-  s.turn = 1; s.phase = 'roll'; s.sixes = 0;
-  applyRoll(s, 6); applyMove(s, 1);              // first 6 spent on the other token
-  applyRoll(s, 6);
-  assert.equal(s.power, 2);
-  applyMove(s, 1);                               // second 6 spent on the other token too
-  applyRoll(s, 5);
-  assert.equal(s.power, 2, 'the 5 keeps the power of the two sixes before it');
-  assert.ok(legalMoves(s).includes(0), 'token 0 may now pass the block');
-  applyMove(s, 0);
-  assert.equal(s.tokens.yellow[0], 25);
-  assert.deepEqual(s.tokens.red.slice(0, 2), [0, 0]);
+test('hard mode: a token passes over a block without any 6s', () => {
+  const s = blockGame(2, 3, 5);
+  assert.deepEqual(legalMoves(s), [0]);
+  const ev = applyMove(s, 0);
+  assert.ok(!ev.some((e) => e.type === 'capture'));
+  assert.equal(s.tokens.yellow[0], 41 - 3 + 5);
+  assert.deepEqual(s.tokens.red.slice(0, 2), [15, 15]);
 });
 
 test('jail: a 6 releases a captured token to the yard, another 6 puts it on the board', () => {
@@ -195,7 +177,7 @@ test('jail: a 6 releases a captured token to the yard, another 6 puts it on the 
 });
 
 test('a single opposing token is still captured by a normal move', () => {
-  const s = blockGame(1, 3, 3, 0);
+  const s = blockGame(1, 3, 3);
   const ev = applyMove(s, 0);
   assert.equal(ev.filter((e) => e.type === 'capture').length, 1);
   assert.equal(s.tokens.red[0], JAIL);
@@ -226,7 +208,7 @@ test('normal mode: blocks are landed on without needing sixes, and are not captu
   const s = normal2();
   for (let i = 0; i < 2; i++) s.tokens.red[i] = 15;
   s.tokens.yellow[0] = 38;
-  s.turn = 1; s.phase = 'move'; s.dice = 3; s.sixes = 0; s.power = 0;
+  s.turn = 1; s.phase = 'move'; s.dice = 3; s.sixes = 0;
   assert.deepEqual(legalMoves(s), [0]);
   const ev = applyMove(s, 0);
   assert.ok(!ev.some((e) => e.type === 'capture'));

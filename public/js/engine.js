@@ -23,7 +23,8 @@ export const START = { red: 0, blue: 13, yellow: 26, green: 39 };
  * Two rule sets:
  *  - 'normal': classic. Start squares and ★ squares are safe, a captured token returns to the yard,
  *    blocks can't be captured by a single move, three 6s in a row lose the turn.
- *  - 'hard': no safe squares, captured tokens go to jail (a 6 frees them), blocks need 6s to break, four 6s lose the turn.
+ *  - 'hard': no safe squares (a token can be captured anywhere, even on a start square), captured tokens go to jail
+ *    (a 6 frees them), and blocks give no protection: a token passes over them and landing on one captures every token there.
  */
 export const RULES = ['normal', 'hard'];
 export const SAFE = new Set([0, 8, 13, 21, 26, 34, 39, 47]);
@@ -106,8 +107,6 @@ export function createGame({ players, target = TOKENS_PER_PLAYER, rules = 'hard'
     dice: null,
     rules: rules === 'normal' ? 'normal' : 'hard',
     sixes: 0,
-    /** Consecutive sixes behind the current roll (incl. it when it is a 6): the power to break a block. */
-    power: 0,
     tokens,
     winner: null,
     seq: 0,
@@ -120,23 +119,6 @@ export function currentPlayer(state) {
   return state.players[state.turn];
 }
 
-/** Sixes needed to move `from`→`to` for `color`: the biggest enemy block (2–3 tokens on one square) passed over or landed on. */
-export function blockNeeded(state, color, from, to) {
-  if (state.rules === 'normal' || to < 0 || from === JAIL) return 0;
-  const first = from < 0 ? 0 : from + 1;
-  let need = 0;
-  for (let q = first; q <= Math.min(to, LAST_TRACK); q++) {
-    const cell = trackIndex(color, q);
-    for (const other of state.players) {
-      if (other.color === color || other.out) continue;
-      let n = 0;
-      for (const op of state.tokens[other.color]) if (op >= 0 && op <= LAST_TRACK && trackIndex(other.color, op) === cell) n++;
-      if (n >= 2 && n > need) need = n;
-    }
-  }
-  return need;
-}
-
 function destination(p, dice) {
   if (p === JAIL) return dice === 6 ? YARD : null;
   if (p === YARD) return dice === 6 ? 0 : null;
@@ -144,24 +126,20 @@ function destination(p, dice) {
   return p + dice;
 }
 
-export function canMoveToken(p, dice, state = null, color = null) {
-  const to = destination(p, dice);
-  if (to === null) return false;
-  if (state && color && blockNeeded(state, color, p, to) > (state.power || 0)) return false;
-  return true;
+export function canMoveToken(p, dice) {
+  return destination(p, dice) !== null;
 }
 
 export function legalMoves(state) {
   if (state.phase !== 'move' || state.dice == null) return [];
   const color = currentPlayer(state).color;
   const out = [];
-  state.tokens[color].forEach((p, i) => { if (canMoveToken(p, state.dice, state, color)) out.push(i); });
+  state.tokens[color].forEach((p, i) => { if (canMoveToken(p, state.dice)) out.push(i); });
   return out;
 }
 
 function advanceTurn(state, events) {
   state.sixes = 0;
-  state.power = 0;
   state.dice = null;
   const n = state.players.length;
   for (let k = 1; k <= n; k++) {
@@ -188,12 +166,10 @@ export function applyRoll(state, value) {
   state.dice = value;
   events.push({ type: 'roll', color, value });
 
-  // Consecutive sixes also give the power to break blocks: after 6,6 any roll can take a two-token block.
-  // Only FOUR sixes in a row lose the turn; any other number resets the streak (but keeps its power for this roll).
-  const prev = state.sixes;
-  if (value === 6) { state.sixes++; state.power = state.sixes; }
-  else { state.sixes = 0; state.power = prev; }
-  if (state.sixes >= (state.rules === 'normal' ? 3 : 4)) {
+  // Three sixes in a row lose the turn; any other number resets the streak.
+  if (value === 6) state.sixes++;
+  else state.sixes = 0;
+  if (state.sixes >= 3) {
     events.push({ type: 'threeSixes', color });
     advanceTurn(state, events);
     return events;
@@ -228,7 +204,7 @@ export function applyMove(state, tokenIdx) {
   const player = currentPlayer(state);
   const color = player.color;
   const from = state.tokens[color][tokenIdx];
-  if (from === undefined || !canMoveToken(from, state.dice, state, color)) throw new Error('Illegal move');
+  if (from === undefined || !canMoveToken(from, state.dice)) throw new Error('Illegal move');
 
   state.seq++;
   const events = [];
@@ -246,7 +222,7 @@ export function applyMove(state, tokenIdx) {
       for (const other of state.players) {
         if (other.color === color) continue;
         // Normal: two tokens of one colour on a square form a block a single move can't capture.
-        // Hard: landing on a block was only legal with enough 6s, and takes all of it at once. Captured → jail.
+        // Hard: blocks give no protection — landing on one captures every token there. Captured → jail.
         if (normal && isBlock(state, other.color, cell)) continue;
         state.tokens[other.color].forEach((op, j) => {
           if (op >= 0 && op <= LAST_TRACK && trackIndex(other.color, op) === cell) {
