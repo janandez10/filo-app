@@ -5,6 +5,7 @@
  */
 import { api } from './api.js';
 import { esc, avatarHtml, toast } from './ui.js';
+import * as perms from './perms.js';
 
 const GLOBAL_ICON = '🎲';
 const QUICK = ['GG 👍', 'Rematch?', 'Nice move ✨', 'Good luck 🍀', 'Well played'];
@@ -29,7 +30,7 @@ const avaOf = (c) => (c.kind === 'global'
   : `<span class="ch-ava">${avatarHtml({ id: c.peer.id, av: c.peer.avatarV, name: nameOf(c.peer) })}${c.online ? '<i class="on-dot"></i>' : ''}</span>`);
 const titleOf = (c) => (c.kind === 'global' ? 'Global Chat' : nameOf(c.peer));
 const whoColor = (id) => `hsl(${(id * 47 + 20) % 360} 68% var(--who-l, 66%))`;
-const preview = (m) => (m.deleted ? '🚫 Message deleted' : m.kind === 'voice' ? '🎤 Voice message' : m.kind === 'video' ? '🎥 Video message' : m.kind === 'sticker' ? `${m.text} Sticker` : m.text);
+const preview = (m) => (m.deleted ? '🚫 Message deleted' : m.kind === 'image' ? '📷 Photo' : m.kind === 'clip' ? '🎥 Video' : m.kind === 'location' ? '📍 Location' : m.kind === 'voice' ? '🎤 Voice message' : m.kind === 'video' ? '🎥 Video message' : m.kind === 'sticker' ? `${m.text} Sticker` : m.text);
 
 /* ------------------------------------------------------------------ */
 /* Chat list                                                           */
@@ -206,7 +207,8 @@ export function chatScreen(app, ctx, room) {
       <form class="cs-form glass" data-form>
         <button type="button" class="cs-ico" data-stk-toggle aria-label="Stickers">😊</button>
         <input type="text" maxlength="300" placeholder="Message" autocomplete="off" enterkeyhint="send" data-input>
-        <button type="button" class="cs-ico" data-video aria-label="Video message">🎥</button>
+        <button type="button" class="cs-ico" data-attach aria-label="Attach">📎</button>
+        <button type="button" class="cs-ico" data-camera aria-label="Take a photo">📷</button>
         <button type="submit" class="cs-send" data-send aria-label="Voice message">🎤</button>
       </form>
       <div class="cs-rec glass" data-rec hidden>
@@ -235,6 +237,12 @@ export function chatScreen(app, ctx, room) {
   const bodyHtml = (m) => {
     if (m.deleted) return '<span class="txt gone">🚫 This message was deleted</span>';
     if (m.kind === 'sticker') return `<div class="stk">${esc(m.text)}</div>`;
+    if (m.kind === 'image') return `<img class="pic" src="${esc(m.media)}" alt="Photo" loading="lazy" data-pic draggable="false">`;
+    if (m.kind === 'clip') return `<video class="clipv" controls playsinline preload="metadata" src="${esc(m.media)}#t=0.1"></video>`;
+    if (m.kind === 'location') {
+      const [la, lo] = m.text.split(',');
+      return `<a class="loc" href="https://www.google.com/maps?q=${esc(la)},${esc(lo)}" target="_blank" rel="noopener"><span class="loc-ico">📍</span><span><b>Location</b><small>${esc(Number(la).toFixed(5))}, ${esc(Number(lo).toFixed(5))}</small><u>Open in maps</u></span></a>`;
+    }
     if (m.kind === 'voice') {
       return `<div class="vn" data-vn><button type="button" class="vn-play" data-play aria-label="Play">▶</button>
         <input type="range" class="vn-bar" min="0" max="1000" value="0" data-bar aria-label="Seek"><span class="vn-dur" data-dur>${mmss(m.dur)}</span>
@@ -253,7 +261,7 @@ export function chatScreen(app, ctx, room) {
       ? `<div class="quote" data-quote="${m.reply.id}"><b style="color:${m.reply.id ? 'inherit' : 'inherit'}">${esc(m.reply.name || 'Message')}</b><span>${esc(m.reply.text || '')}</span></div>` : '';
     return `<div class="row ${mine ? 'mine' : 'theirs'}${first ? ' first' : ''}${selected.has(m.id) ? ' sel' : ''}" data-id="${m.id}">
       ${showWho ? (first ? `<span class="ch-ava sm" data-prof>${avatarHtml({ id: m.from, av: m.av, name: m.name })}</span>` : '<span class="ch-ava sm ghost"></span>') : ''}
-      <div class="bub ${m.kind === 'sticker' && !m.deleted ? 'sticker' : ''}${m.deleted ? ' deleted' : ''}">
+      <div class="bub ${m.kind === 'sticker' && !m.deleted ? 'sticker' : ''}${(m.kind === 'image' || m.kind === 'clip') && !m.deleted ? ' media' : ''}${m.deleted ? ' deleted' : ''}">
         ${showWho && first ? `<span class="bub-who" style="color:${whoColor(m.from)}">${esc(m.name)}</span>` : ''}
         ${quote}${bodyHtml(m)}
         <time>${m.edited && !m.deleted ? 'edited ' : ''}${hhmm(m.at)}${mine && !m.deleted ? ' ✓✓' : ''}</time>
@@ -374,6 +382,7 @@ export function chatScreen(app, ctx, room) {
   const tickRec = (s) => { $('[data-rec-time]').textContent = mmss(s); };
   async function startVoice() {
     if (rec) return;
+    if (!(await ensurePerm('mic'))) return;
     try {
       const handle = await openRecorder({ video: false, maxSec: VOICE_MAX, onTick: tickRec, onAuto: () => finishVoice(true) });
       rec = { kind: 'voice', handle };
@@ -399,9 +408,9 @@ export function chatScreen(app, ctx, room) {
   $('[data-rec-cancel]').onclick = () => finishVoice(false);
 
   /* ---------- video note ---------- */
-  $('[data-video]').onclick = () => openVideoRecorder();
   async function openVideoRecorder() {
     if (rec) return;
+    if (!(await ensurePerm('camera')) || !(await ensurePerm('mic'))) return;
     const ov = document.createElement('div');
     ov.className = 'vrec';
     ov.innerHTML = `<div class="vrec-box"><div class="vrec-ring" data-ring><video muted playsinline autoplay></video></div>
@@ -444,6 +453,107 @@ export function chatScreen(app, ctx, room) {
     };
   }
 
+  /* ---------- permissions, attachments, camera ---------- */
+  async function ensurePerm(kind) {
+    if (perms.appNeedsUpdate()) { toast('Install the latest Ludo League app to use this', 'error', 4000); return false; }
+    const st = await perms.status();
+    if (st[kind] === true) return true;
+    const ok = await perms.ask(kind);
+    if (!ok) toast('Not allowed. Turn it on in Account → Permissions', 'error', 4000);
+    return ok;
+  }
+  const readB64 = toBase64;
+  const mediaDuration = (file, tag) => new Promise((resolve) => {
+    const el = document.createElement(tag);
+    const url = URL.createObjectURL(file);
+    const done = (d) => { URL.revokeObjectURL(url); resolve(isFinite(d) && d > 0 ? Math.round(d) : 1); };
+    el.preload = 'metadata';
+    el.onloadedmetadata = () => done(el.duration);
+    el.onerror = () => done(1);
+    setTimeout(() => done(1), 4000);
+    el.src = url;
+  });
+  async function compressImage(file) {
+    let bmp;
+    try { bmp = await createImageBitmap(file); } catch { throw new Error('That picture format is not supported'); }
+    const scale = Math.min(1, 1280 / Math.max(bmp.width, bmp.height));
+    const c = document.createElement('canvas');
+    c.width = Math.round(bmp.width * scale); c.height = Math.round(bmp.height * scale);
+    c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height);
+    let q = 0.78; let blob;
+    do { blob = await new Promise((r) => c.toBlob(r, 'image/jpeg', q)); q -= 0.12; } while (blob && blob.size > 2_700_000 && q > 0.3);
+    if (!blob) throw new Error('Could not prepare the picture');
+    return blob;
+  }
+  async function sendFile(file) {
+    if (!file) return;
+    try {
+      if (file.type.startsWith('image/')) {
+        toast('Sending photo…', 'info', 1500);
+        const blob = await compressImage(file);
+        await post({ kind: 'image', mime: 'image/jpeg', data: await readB64(blob) });
+      } else if (file.type.startsWith('video/')) {
+        if (file.size > 6_500_000) throw new Error('Video is too big (max 6 MB — try a shorter clip)');
+        toast('Sending video…', 'info', 2500);
+        await post({ kind: 'clip', mime: file.type, data: await readB64(file), dur: await mediaDuration(file, 'video') });
+      } else if (file.type.startsWith('audio/')) {
+        if (file.size > 3_900_000) throw new Error('Audio file is too big (max 4 MB)');
+        toast('Sending audio…', 'info', 2000);
+        await post({ kind: 'voice', mime: file.type, data: await readB64(file), dur: await mediaDuration(file, 'audio') });
+      } else throw new Error('Only photos, videos and audio can be sent');
+    } catch (e) { toast(e.message, 'error', 4000); }
+  }
+  function pickFile(accept, capture) {
+    const inp = document.createElement('input');
+    inp.type = 'file';
+    inp.accept = accept;
+    if (capture) inp.setAttribute('capture', 'environment');
+    inp.style.display = 'none';
+    document.body.append(inp);
+    inp.onchange = () => { const f = inp.files?.[0]; inp.remove(); sendFile(f); };
+    inp.click();
+    setTimeout(() => inp.remove(), 120_000);
+  }
+  async function sendLocation() {
+    if (!(await ensurePerm('location'))) return;
+    toast('Getting your location…', 'info', 2500);
+    navigator.geolocation.getCurrentPosition(
+      (pos) => post({ kind: 'location', text: `${pos.coords.latitude.toFixed(6)},${pos.coords.longitude.toFixed(6)}` }),
+      () => toast('Could not get your location — is GPS on?', 'error', 4000),
+      { enableHighAccuracy: true, timeout: 20000, maximumAge: 30000 },
+    );
+  }
+  $('[data-camera]').onclick = async () => { if (await ensurePerm('camera')) pickFile('image/*', true); };
+  $('[data-attach]').onclick = (e) => {
+    closeMenu();
+    const r = e.currentTarget.getBoundingClientRect();
+    menuEl = document.createElement('div');
+    menuEl.className = 'msg-menu attach';
+    menuEl.innerHTML = [['gal', '🖼️', 'Photos & videos'], ['aud', '🎵', 'Audio file'], ['vid', '🎥', 'Video message'], ['loc', '📍', 'My location']]
+      .map(([k, ic, t]) => `<button type="button" data-att="${k}"><i>${ic}</i>${t}</button>`).join('');
+    document.body.append(menuEl);
+    const w = menuEl.offsetWidth; const h = menuEl.offsetHeight;
+    menuEl.style.left = `${Math.max(8, Math.min(window.innerWidth - w - 8, r.right - w))}px`;
+    menuEl.style.top = `${Math.max(8, r.top - h - 10)}px`;
+    menuEl.onclick = async (ev) => {
+      const b = ev.target.closest('[data-att]');
+      if (!b) return;
+      closeMenu();
+      if (b.dataset.att === 'gal') { if (await ensurePerm('storage')) pickFile('image/*,video/*'); }
+      else if (b.dataset.att === 'aud') { if (await ensurePerm('storage')) pickFile('audio/*'); }
+      else if (b.dataset.att === 'vid') openVideoRecorder();
+      else sendLocation();
+    };
+    setTimeout(() => document.addEventListener('pointerdown', outside, true), 0);
+  };
+  const viewer = (src) => {
+    const v = document.createElement('div');
+    v.className = 'pic-viewer';
+    v.innerHTML = `<img src="${esc(src)}" alt="Photo"><button type="button" aria-label="Close">✕</button>`;
+    v.onclick = () => v.remove();
+    document.body.append(v);
+  };
+
   /* ---------- playback ---------- */
   const playMedia = (el) => {
     if (playing && playing !== el) playing.pause();
@@ -459,6 +569,8 @@ export function chatScreen(app, ctx, room) {
       if (target) { target.scrollIntoView({ block: 'center', behavior: 'smooth' }); target.classList.add('flash'); setTimeout(() => target.classList.remove('flash'), 1200); }
       return;
     }
+    const pic = e.target.closest('[data-pic]');
+    if (pic) { viewer(pic.getAttribute('src')); return; }
     const vn = e.target.closest('[data-vn]');
     if (vn && e.target.closest('[data-play]')) { playMedia(vn.querySelector('audio')); return; }
     const vd = e.target.closest('[data-vdn]');
@@ -527,7 +639,7 @@ export function chatScreen(app, ctx, room) {
   let pressStart = null;
   log.addEventListener('pointerdown', (e) => {
     if (e.pointerType === 'mouse' && e.button !== 0) return;
-    if (e.target.closest('input,[data-play]')) return;
+    if (e.target.closest('input,[data-play],.clipv,a.loc')) return;
     const row = e.target.closest('.row');
     if (!row || e.pointerType === 'mouse') return;
     pressStart = { x: e.clientX, y: e.clientY };
@@ -586,11 +698,13 @@ export function chatScreen(app, ctx, room) {
     toast('Copied', 'info', 1500);
   }
 
-  const askDelete = ({ count, everyone }) => new Promise((resolve) => {
+  const askDelete = ({ count, mineCount }) => new Promise((resolve) => {
     const ov = document.createElement('div');
     ov.className = 'del-ov';
+    const partial = mineCount > 0 && mineCount < count;
     ov.innerHTML = `<div class="del-box"><h3>Delete ${count > 1 ? `${count} messages` : 'message'}?</h3>
-      ${everyone ? '<button type="button" class="del-all" data-d="all">Delete for everyone</button>' : ''}
+      ${partial ? `<p class="del-note">"Delete for everyone" only removes your own ${mineCount} message${mineCount > 1 ? 's' : ''}. Other people's messages are removed for you only.</p>` : ''}
+      ${mineCount ? '<button type="button" class="del-all" data-d="all">Delete for everyone</button>' : ''}
       <button type="button" class="del-me" data-d="me">Delete for me</button>
       <button type="button" class="del-no" data-d="no">Cancel</button></div>`;
     ov.onclick = (e) => {
@@ -603,11 +717,11 @@ export function chatScreen(app, ctx, room) {
   async function deleteMessages(list) {
     list = list.filter(Boolean);
     if (!list.length) return;
-    const everyone = list.every((m) => mineOf(m) && !m.deleted);
-    const choice = await askDelete({ count: list.length, everyone });
+    const mineList = list.filter((m) => mineOf(m) && !m.deleted);
+    const choice = await askDelete({ count: list.length, mineCount: mineList.length });
     if (!choice) return;
     clearSel();
-    if (choice === 'me') {
+    if (choice === 'me' || (choice === 'all' && !mineList.length)) {
       for (const m of list) { hidden.add(m.id); log.querySelector(`[data-id="${m.id}"]`)?.remove(); msgs.delete(m.id); const i = order.indexOf(m.id); if (i >= 0) order.splice(i, 1); }
       saveHidden();
       toast(list.length > 1 ? 'Messages deleted for you' : 'Message deleted for you', 'info', 1800);
@@ -616,8 +730,14 @@ export function chatScreen(app, ctx, room) {
     }
     let ok = 0;
     for (const m of list) {
+      if (!mineList.includes(m)) { // someone else's message: it can only disappear for you
+        hidden.add(m.id); log.querySelector(`[data-id="${m.id}"]`)?.remove(); msgs.delete(m.id); const i = order.indexOf(m.id); if (i >= 0) order.splice(i, 1);
+        continue;
+      }
       try { const r = await api.post(`/api/chats/${room}/messages/${m.id}/delete`, {}); update(r.message); ok++; } catch (e) { toast(e.message, 'error'); }
     }
+    saveHidden();
+    emptyNote();
     if (ok) toast(ok > 1 ? `${ok} messages deleted` : 'Message deleted', 'info', 1800);
   }
 

@@ -18,7 +18,10 @@ import android.webkit.CookieManager;
 import android.webkit.JavascriptInterface;
 import android.Manifest;
 import android.content.pm.PackageManager;
+import android.webkit.GeolocationPermissions;
 import android.webkit.PermissionRequest;
+import android.provider.Settings;
+import org.json.JSONObject;
 import android.webkit.WebChromeClient;
 import java.util.ArrayList;
 import android.webkit.WebResourceError;
@@ -56,6 +59,51 @@ public class MainActivity extends FragmentActivity {
     private static final int REQ_FILE = 4711;
     private static final int REQ_MEDIA = 4712;
     private PermissionRequest pendingMedia;
+    private static final int REQ_PERM = 4713;
+    private static final int REQ_CAM_FILE = 4714;
+    private String pendingPermKind;
+    private String pendingGeoOrigin;
+    private GeolocationPermissions.Callback pendingGeo;
+    private ValueCallback<Uri[]> pendingChooserCb;
+    private WebChromeClient.FileChooserParams pendingChooserParams;
+
+    /** Permission groups the page can ask for: mic, camera, location, storage. */
+    private String[] permsFor(String kind) {
+        switch (kind) {
+            case "mic": return new String[] { Manifest.permission.RECORD_AUDIO };
+            case "camera": return new String[] { Manifest.permission.CAMERA };
+            case "location": return new String[] { Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION };
+            case "storage":
+                return Build.VERSION.SDK_INT >= 33
+                        ? new String[] { Manifest.permission.READ_MEDIA_IMAGES, Manifest.permission.READ_MEDIA_VIDEO, Manifest.permission.READ_MEDIA_AUDIO }
+                        : new String[] { Manifest.permission.READ_EXTERNAL_STORAGE };
+            default: return new String[0];
+        }
+    }
+
+    private boolean hasPerm(String kind) {
+        String[] ps = permsFor(kind);
+        if (ps.length == 0) return false;
+        if (kind.equals("location")) {
+            for (String p : ps) if (checkSelfPermission(p) == PackageManager.PERMISSION_GRANTED) return true;
+            return false;
+        }
+        for (String p : ps) if (checkSelfPermission(p) != PackageManager.PERMISSION_GRANTED) return false;
+        return true;
+    }
+
+    private void jsPerm(String kind, boolean ok) {
+        if (web != null) web.evaluateJavascript("window.__llPerm&&window.__llPerm('" + kind + "'," + ok + ")", null);
+    }
+
+    private void askPerm(String kind) {
+        if (hasPerm(kind)) { jsPerm(kind, true); return; }
+        String[] ps = permsFor(kind);
+        if (ps.length == 0) { jsPerm(kind, false); return; }
+        pendingPermKind = kind;
+        skipLock = true;
+        requestPermissions(ps, REQ_PERM);
+    }
     private ValueCallback<Uri[]> filePathCallback;
     private Uri cameraUri;
 
@@ -78,6 +126,26 @@ public class MainActivity extends FragmentActivity {
     @Override
     public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] results) {
         super.onRequestPermissionsResult(requestCode, permissions, results);
+        if (requestCode == REQ_PERM) {
+            skipLock = false;
+            stoppedAt = 0;
+            String kind = pendingPermKind;
+            pendingPermKind = null;
+            boolean granted = kind != null && hasPerm(kind);
+            if (pendingGeo != null) { pendingGeo.invoke(pendingGeoOrigin, granted, false); pendingGeo = null; }
+            if (kind != null) jsPerm(kind, granted);
+            return;
+        }
+        if (requestCode == REQ_CAM_FILE) {
+            skipLock = false;
+            stoppedAt = 0;
+            ValueCallback<Uri[]> cb = pendingChooserCb;
+            WebChromeClient.FileChooserParams params = pendingChooserParams;
+            pendingChooserCb = null;
+            pendingChooserParams = null;
+            if (cb != null) launchChooser(cb, params, hasPerm("camera"));
+            return;
+        }
         if (requestCode != REQ_MEDIA) return;
         skipLock = false;
         stoppedAt = 0;
@@ -180,28 +248,32 @@ public class MainActivity extends FragmentActivity {
                 });
             }
 
-            // Profile photo: gallery picker, or the camera when the page asks for capture.
+            // Photos / videos / audio / files from the chat and the profile picture: gallery, file picker, or the camera.
             @Override
             public boolean onShowFileChooser(WebView view, ValueCallback<Uri[]> callback, FileChooserParams params) {
                 if (filePathCallback != null) filePathCallback.onReceiveValue(null);
-                filePathCallback = callback;
-                skipLock = true;
-                cameraUri = null;
-                Intent intent = null;
-                if (params != null && params.isCaptureEnabled()) intent = cameraIntent();
-                if (intent == null) {
-                    intent = new Intent(Intent.ACTION_GET_CONTENT);
-                    intent.addCategory(Intent.CATEGORY_OPENABLE);
-                    intent.setType("image/*");
+                boolean wantsCamera = params != null && params.isCaptureEnabled();
+                if (wantsCamera && !hasPerm("camera")) {
+                    // The camera app needs our CAMERA permission because the manifest declares it.
+                    if (pendingChooserCb != null) pendingChooserCb.onReceiveValue(null);
+                    pendingChooserCb = callback;
+                    pendingChooserParams = params;
+                    skipLock = true;
+                    requestPermissions(new String[] { Manifest.permission.CAMERA }, REQ_CAM_FILE);
+                    return true;
                 }
-                try {
-                    startActivityForResult(intent, REQ_FILE);
-                } catch (ActivityNotFoundException e) {
-                    filePathCallback = null;
-                    callback.onReceiveValue(null);
-                    return false;
-                }
-                return true;
+                return launchChooser(callback, params, wantsCamera);
+            }
+
+            @Override
+            public void onGeolocationPermissionsShowPrompt(String origin, GeolocationPermissions.Callback callback) {
+                runOnUiThread(() -> {
+                    if (hasPerm("location")) { callback.invoke(origin, true, false); return; }
+                    if (pendingGeo != null) pendingGeo.invoke(pendingGeoOrigin, false, false);
+                    pendingGeo = callback;
+                    pendingGeoOrigin = origin;
+                    askPerm("location");
+                });
             }
         });
         web.setWebViewClient(new Client());
@@ -209,6 +281,39 @@ public class MainActivity extends FragmentActivity {
         if (savedInstanceState == null || web.restoreState(savedInstanceState) == null) {
             loadStart();
         }
+    }
+
+    private boolean launchChooser(ValueCallback<Uri[]> callback, WebChromeClient.FileChooserParams params, boolean camera) {
+        filePathCallback = callback;
+        skipLock = true;
+        cameraUri = null;
+        Intent intent = null;
+        if (camera) intent = cameraIntent();
+        if (intent == null) {
+            String[] types = params != null ? params.getAcceptTypes() : new String[0];
+            ArrayList<String> mimes = new ArrayList<>();
+            for (String t : types) {
+                if (t == null) continue;
+                for (String one : t.split(",")) { one = one.trim(); if (one.contains("/")) mimes.add(one); }
+            }
+            intent = new Intent(Intent.ACTION_GET_CONTENT);
+            intent.addCategory(Intent.CATEGORY_OPENABLE);
+            if (mimes.size() > 1) {
+                intent.setType("*/*");
+                intent.putExtra(Intent.EXTRA_MIME_TYPES, mimes.toArray(new String[0]));
+            } else {
+                intent.setType(mimes.isEmpty() ? "*/*" : mimes.get(0));
+            }
+        }
+        try {
+            startActivityForResult(intent, REQ_FILE);
+        } catch (ActivityNotFoundException e) {
+            filePathCallback = null;
+            skipLock = false;
+            callback.onReceiveValue(null);
+            return false;
+        }
+        return true;
     }
 
     /** Keep content clear of the status bar, navigation bar, notch and keyboard (edge-to-edge on Android 15). */
@@ -392,6 +497,28 @@ public class MainActivity extends FragmentActivity {
 
         @JavascriptInterface
         public String version() { return BuildConfig.VERSION_NAME; }
+
+        @JavascriptInterface
+        public String permissionStatus() {
+            try {
+                JSONObject o = new JSONObject();
+                for (String k : new String[] { "mic", "camera", "location", "storage" }) o.put(k, hasPerm(k));
+                return o.toString();
+            } catch (Exception e) { return "{}"; }
+        }
+
+        @JavascriptInterface
+        public void requestPermission(String kind) { runOnUiThread(() -> askPerm(kind)); }
+
+        @JavascriptInterface
+        public void openAppSettings() {
+            runOnUiThread(() -> {
+                try {
+                    skipLock = true;
+                    startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + getPackageName())));
+                } catch (Exception ignored) { }
+            });
+        }
 
         @JavascriptInterface
         public boolean isFullscreen() { return MainActivity.this.isFullscreen(); }

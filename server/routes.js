@@ -505,8 +505,10 @@ router.add('GET', '/api/leaderboard', async (ctx) => {
 const MSG_MAX = 300;
 export const STICKERS = ['😂', '😎', '🔥', '👏', '😭', '💪', '🎲', '🏆', '👑', '🤝', '😡', '🥳', '💀', '🙏', '❤️', '👍', '🤣', '😤', '🍀', '⚡', '🎯', '🤯', '😴', '🫡'];
 const MEDIA = {
-  voice: { max: 1_800_000, dur: 120, mimes: /^audio\/(webm|ogg|mp4|mpeg|aac|x-m4a)(;.*)?$/ },
+  voice: { max: 4_000_000, dur: 900, mimes: /^audio\/(webm|ogg|mp4|mpeg|mp3|aac|x-m4a|m4a|wav|x-wav|3gpp|amr|flac)(;.*)?$/ },
   video: { max: 7_000_000, dur: 45, mimes: /^video\/(webm|mp4|quicktime)(;.*)?$/ },
+  clip: { max: 6_800_000, dur: 900, mimes: /^video\/(webm|mp4|quicktime|3gpp|x-matroska)(;.*)?$/ },
+  image: { max: 2_800_000, dur: 0, mimes: /^image\/(jpeg|png|webp|gif)$/ },
 };
 const MEDIA_KEEP_MS = 14 * 86400_000;
 
@@ -520,7 +522,7 @@ const roomOk = (room, uid) => {
 };
 const dmRoom = (x, y) => `dm-${Math.min(x, y)}-${Math.max(x, y)}`;
 const peerInfo = (u) => ({ id: u.id, username: u.username, fullName: u.full_name || '', avatarV: u.avatar_v || 0 });
-const previewOf = (r) => (r.deleted ? '🚫 Message deleted' : r.kind === 'voice' ? '🎤 Voice message' : r.kind === 'video' ? '🎥 Video message' : r.kind === 'sticker' ? `${r.text} Sticker` : r.text);
+const previewOf = (r) => (r.deleted ? '🚫 Message deleted' : r.kind === 'voice' ? '🎤 Voice message' : r.kind === 'video' ? '🎥 Video message' : r.kind === 'clip' ? '🎥 Video' : r.kind === 'image' ? '📷 Photo' : r.kind === 'location' ? '📍 Location' : r.kind === 'sticker' ? `${r.text} Sticker` : r.text);
 const SEL = 'm.id, m.room, m.sender_id, m.text, m.created_at, m.kind, m.media, m.dur, m.reply_to, m.edited_at, m.deleted, u.username, u.full_name, u.avatar_v';
 const FROM = 'FROM messages m JOIN users u ON u.id = m.sender_id';
 
@@ -618,13 +620,17 @@ router.add('POST', '/api/chats/:room/messages', async (ctx) => {
   if (!info) throw new HttpError(404, 'Chat not found');
   limit(`chat:${me.id}`, 15, 10_000);
   if (info.kind === 'dm' && !(await getUser(info.peer))) throw new HttpError(404, 'Player not found');
-  const kind = ['text', 'sticker', 'voice', 'video'].includes(ctx.body.kind) ? ctx.body.kind : 'text';
+  const kind = ['text', 'sticker', 'voice', 'video', 'clip', 'image', 'location'].includes(ctx.body.kind) ? ctx.body.kind : 'text';
   let text = '';
   let media = null;
   let dur = 0;
   if (kind === 'text') {
     text = String(ctx.body.text ?? '').replace(/[\u0000-\u0008\u000b-\u001f]/g, '').replace(/\s+/g, ' ').trim().slice(0, MSG_MAX);
     if (!text) throw new HttpError(400, 'Type a message first');
+  } else if (kind === 'location') {
+    const m = /^(-?\d{1,2}(?:\.\d+)?),(-?\d{1,3}(?:\.\d+)?)$/.exec(String(ctx.body.text ?? ''));
+    if (!m || Math.abs(+m[1]) > 90 || Math.abs(+m[2]) > 180) throw new HttpError(400, 'Invalid location');
+    text = `${m[1]},${m[2]}`;
   } else if (kind === 'sticker') {
     text = String(ctx.body.text ?? '');
     if (!STICKERS.includes(text)) throw new HttpError(400, 'Unknown sticker');
@@ -634,8 +640,8 @@ router.add('POST', '/api/chats/:room/messages', async (ctx) => {
     const data = String(ctx.body.data || '');
     if (!spec.mimes.test(mime)) throw new HttpError(400, 'Unsupported recording format');
     if (!data || data.length > spec.max * 1.4 || !/^[A-Za-z0-9+/=]+$/.test(data)) throw new HttpError(400, 'Recording is too large');
-    if (Buffer.byteLength(data, 'base64') > spec.max) throw new HttpError(400, `Keep ${kind === 'voice' ? 'voice notes' : 'video notes'} shorter`);
-    dur = Math.max(1, Math.min(spec.dur, Math.round(Number(ctx.body.dur) || 1)));
+    if (Buffer.byteLength(data, 'base64') > spec.max) throw new HttpError(400, `That file is too large (max ${(spec.max / 1e6).toFixed(0)} MB)`);
+    dur = spec.dur ? Math.max(1, Math.min(spec.dur, Math.round(Number(ctx.body.dur) || 1))) : 0;
     media = crypto.randomBytes(12).toString('hex');
     const t0 = Date.now();
     await run('DELETE FROM chat_media WHERE created_at < ?', [t0 - MEDIA_KEEP_MS]);

@@ -325,3 +325,25 @@ test('messages: global + direct chats, unread counts, privacy', async () => {
   assert.equal((await fetch(BASE + vn.data.message.media, { headers: { Cookie: b.cookie } })).status, 404);
   assert.equal((await call('POST', `/api/chats/${room}/messages/${vn.data.message.id}/delete`, {}, b.cookie)).status, 403);
 });
+
+test('messages: photos, uploaded video/audio, locations', async () => {
+  const a = await signUp('Media Alpha', `media.a${uniq}@gmail.com`, `0704${String(uniq).padStart(7, '0').slice(-6)}`);
+  const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==', 'base64');
+  const img = await call('POST', '/api/chats/global/messages', { kind: 'image', mime: 'image/png', data: png.toString('base64') }, a.cookie);
+  assert.equal(img.status, 200, JSON.stringify(img.data));
+  assert.equal(img.data.message.kind, 'image');
+  assert.equal(img.data.message.dur, 0);
+  const got = await fetch(BASE + img.data.message.media, { headers: { Cookie: a.cookie } });
+  assert.equal(got.headers.get('content-type'), 'image/png');
+  assert.equal((await call('POST', '/api/chats/global/messages', { kind: 'image', mime: 'image/svg+xml', data: png.toString('base64') }, a.cookie)).status, 400);
+  const clip = await call('POST', '/api/chats/global/messages', { kind: 'clip', mime: 'video/mp4', data: Buffer.from('fake-video').toString('base64'), dur: 12 }, a.cookie);
+  assert.equal(clip.status, 200);
+  assert.equal(clip.data.message.kind, 'clip');
+  const song = await call('POST', '/api/chats/global/messages', { kind: 'voice', mime: 'audio/mpeg', data: Buffer.from('fake-mp3').toString('base64'), dur: 200 }, a.cookie);
+  assert.equal(song.data.message.dur, 200);
+  const loc = await call('POST', '/api/chats/global/messages', { kind: 'location', text: '0.347596,32.582520' }, a.cookie);
+  assert.equal(loc.data.message.text, '0.347596,32.582520');
+  assert.equal((await call('POST', '/api/chats/global/messages', { kind: 'location', text: '999,32' }, a.cookie)).status, 400);
+  const list = await call('GET', '/api/chats', null, a.cookie);
+  assert.equal(list.data.chats[0].last.text, '📍 Location');
+});

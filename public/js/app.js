@@ -1,6 +1,7 @@
 import { api } from './api.js';
 import { socket } from './socket.js';
 import { bio } from './bio.js';
+import * as perms from './perms.js';
 import { esc, $, fmt, toast, modal, confirmModal, countdown, avatarHtml } from './ui.js';
 import { loginScreen, registerScreen, verifyScreen, forgotScreen } from './auth.js';
 import { OfflineController, OnlineController, setFullscreen } from './game.js';
@@ -801,6 +802,12 @@ function profileModal() {
       </div>
     </div>
 
+    <div class="acct-sec"><h4>Permissions</h4>
+      <p class="muted" style="margin:0 0 8px;font-size:14px" data-perm-note>Allow these so chat can send voice messages, photos, videos and your location.</p>
+      <div class="perm-list" data-perms></div>
+      ${window.LudoApp ? '<button class="btn btn-sm" data-app-settings>Open phone settings for this app</button>' : ''}
+    </div>
+
     ${bio.available() ? `<div class="acct-sec"><h4>Fingerprint</h4>
       <p class="muted" style="margin:0 0 8px;font-size:14px" data-fp-note></p>
       <button class="btn btn-sm" data-fp>…</button>
@@ -871,6 +878,27 @@ function profileModal() {
       q('[data-p-old]').value = ''; q('[data-p-new]').value = ''; toast('Password changed', 'ok');
     } catch (err) { toast(err.message, 'error'); }
   };
+
+  const drawPerms = async () => {
+    const st = await perms.status();
+    q('[data-perms]').innerHTML = perms.KINDS.map((k) => `
+      <div class="perm-row"><span class="perm-ico">${k.icon}</span>
+        <span class="perm-txt"><b>${k.name}</b><small>${k.why}</small></span>
+        ${st[k.id] === true ? '<span class="perm-ok">Allowed ✓</span>' : `<button class="btn btn-sm btn-red" data-perm="${k.id}">Allow</button>`}</div>`).join('');
+    if (perms.appNeedsUpdate()) q('[data-perm-note]').textContent = 'This version of the app cannot ask for permissions. Install the latest Ludo League app, then come back here.';
+  };
+  drawPerms();
+  q('[data-perms]').onclick = async (e) => {
+    const b = e.target.closest('[data-perm]');
+    if (!b) return;
+    if (perms.appNeedsUpdate()) { toast('Please install the latest Ludo League app first', 'error'); return; }
+    b.disabled = true;
+    const ok = await perms.ask(b.dataset.perm);
+    toast(ok ? 'Allowed' : 'Not allowed — use "Open phone settings" below to turn it on', ok ? 'ok' : 'error', 3500);
+    drawPerms();
+  };
+  const appSet = q('[data-app-settings]');
+  if (appSet) appSet.onclick = () => perms.openSettings();
 
   const fp = q('[data-fp]');
   if (fp) {

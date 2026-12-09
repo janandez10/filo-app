@@ -876,3 +876,23 @@ body.in-chat.has-ticker #app { padding-top: 0; }
 @media (max-width: 420px) { .cr-main b { font-size: 19px; } .nav-badge { right: -4px; } .vdn { width: 190px; height: 190px; } }
 .hero-board { width: calc(100% + 32px); max-width: none; }
 .pill { font-size: 26px; white-space: nowrap; }
+.perm-list { display: flex; flex-direction: column; gap: 8px; margin-bottom: 10px; }
+.perm-row { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border-radius: 12px; background: var(--field); }
+.perm-ico { font-size: 24px; }
+.perm-txt { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.perm-txt small { color: var(--muted); font-size: 13px; }
+.perm-ok { color: var(--ac-text); font-weight: 800; font-size: 14px; }
+/* chat attachments */
+.bub.media { padding: 4px 4px 6px; }
+.bub.media time { padding: 0 8px; }
+.pic { display: block; max-width: min(64vw, 280px); max-height: 340px; border-radius: 14px; cursor: zoom-in; background: var(--field); }
+.clipv { display: block; width: min(68vw, 290px); max-height: 340px; border-radius: 14px; background: #000; }
+.loc { display: flex; align-items: center; gap: 10px; color: inherit; text-decoration: none; padding: 4px 6px; }
+.loc-ico { font-size: 34px; }
+.loc b { display: block; font-size: 17px; }
+.loc small { display: block; opacity: .8; font-size: 13px; }
+.loc u { display: block; font-size: 14px; font-weight: 800; margin-top: 2px; }
+.pic-viewer { position: fixed; inset: 0; z-index: 97; background: rgba(0,0,0,.92); display: grid; place-items: center; }
+.pic-viewer img { max-width: 100vw; max-height: 100dvh; object-fit: contain; }
+.pic-viewer button { position: absolute; top: 14px; right: 14px; width: 44px; height: 44px; border-radius: 50%; border: 0; background: rgba(255,255,255,.2); color: #fff; font-size: 20px; }
+.del-note { margin: 0 0 4px; font-size: 14px; color: var(--muted); }
