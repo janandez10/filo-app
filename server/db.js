@@ -107,6 +107,20 @@ const TABLES = (pg) => {
       wins    INTEGER NOT NULL DEFAULT 0,
       PRIMARY KEY (season, user_id)
     )`,
+    `CREATE TABLE IF NOT EXISTS messages (
+      id         ${id},
+      room       TEXT NOT NULL,
+      sender_id  INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      text       TEXT NOT NULL,
+      created_at ${big} NOT NULL
+    )`,
+    'CREATE INDEX IF NOT EXISTS idx_messages_room ON messages(room, id)',
+    `CREATE TABLE IF NOT EXISTS chat_reads (
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      room    TEXT NOT NULL,
+      last_id INTEGER NOT NULL DEFAULT 0,
+      PRIMARY KEY (user_id, room)
+    )`,
   ];
 };
 

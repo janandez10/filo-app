@@ -139,7 +139,7 @@ async function makeUsername(fullName) {
 }
 
 router.add('POST', '/api/auth/register', async (ctx) => {
-  limit(`reg:${ctx.ip}`, 10, 3_600_000);
+  limit(`reg:${ctx.ip}`, process.env.NODE_ENV === 'test' ? 1000 : 10, 3_600_000);
   const { body } = ctx;
   const fullName = String(body.fullName || '').trim().replace(/\s+/g, ' ');
   const email = normalizeEmail(body.email);
@@ -495,6 +495,114 @@ router.add('GET', '/api/leaderboard', async (ctx) => {
     around: idx >= 0 ? ranked.slice(Math.max(0, idx - 1), idx + 2) : [],
     totalPlayers: ranked.length,
   };
+});
+
+/* ------------------------------------------------------------------ */
+/* Messages: Global Chat + direct chats (rooms 'global' and 'dm-<a>-<b>') */
+/* ------------------------------------------------------------------ */
+
+const MSG_MAX = 300;
+const roomOk = (room, uid) => {
+  if (room === 'global') return { kind: 'global' };
+  const m = /^dm-(\d+)-(\d+)$/.exec(room);
+  if (!m) return null;
+  const a = Number(m[1]), b = Number(m[2]);
+  if (a >= b || (a !== uid && b !== uid)) return null;
+  return { kind: 'dm', peer: a === uid ? b : a };
+};
+const dmRoom = (x, y) => `dm-${Math.min(x, y)}-${Math.max(x, y)}`;
+const peerInfo = (u) => ({ id: u.id, username: u.username, fullName: u.full_name || '', avatarV: u.avatar_v || 0 });
+const msgOut = (r, me) => ({ id: Number(r.id), from: r.sender_id, name: r.full_name || r.username, text: r.text, at: Number(r.created_at), mine: r.sender_id === me });
+
+async function chatRoomsFor(uid) {
+  const rows = await all(
+    `SELECT room FROM messages WHERE room LIKE ? OR room LIKE ? GROUP BY room ORDER BY MAX(id) DESC LIMIT 60`,
+    [`dm-${uid}-%`, `dm-%-${uid}`],
+  );
+  return ['global', ...rows.map((r) => r.room).filter((r) => roomOk(r, uid))];
+}
+
+async function chatSummary(uid, room) {
+  const info = roomOk(room, uid);
+  const last = await one(
+    `SELECT m.id, m.sender_id, m.text, m.created_at, u.username, u.full_name FROM messages m JOIN users u ON u.id=m.sender_id WHERE m.room=? ORDER BY m.id DESC LIMIT 1`, [room]);
+  const rd = await one('SELECT last_id FROM chat_reads WHERE user_id=? AND room=?', [uid, room]);
+  const unread = await one('SELECT COUNT(*) AS n FROM messages WHERE room=? AND id>? AND sender_id<>?', [room, rd?.last_id || 0, uid]);
+  const out = { room, kind: info.kind, unread: Math.min(Number(unread?.n || 0), 99), last: last ? { text: last.text, at: Number(last.created_at), mine: last.sender_id === uid, name: last.full_name || last.username } : null };
+  if (info.kind === 'dm') {
+    const pu = await getUser(info.peer);
+    if (!pu) return null;
+    out.peer = peerInfo(pu);
+    out.online = lobby.isOnline(pu.id);
+  }
+  return out;
+}
+
+router.add('GET', '/api/chats', async (ctx) => {
+  const me = await requireUser(ctx);
+  const rooms = await chatRoomsFor(me.id);
+  const chats = (await Promise.all(rooms.map((r) => chatSummary(me.id, r)))).filter(Boolean);
+  return { chats, unread: chats.reduce((n, c) => n + c.unread, 0) };
+});
+
+router.add('GET', '/api/chats/:room/messages', async (ctx) => {
+  const me = await requireUser(ctx);
+  const room = ctx.params.room;
+  const info = roomOk(room, me.id);
+  if (!info) throw new HttpError(404, 'Chat not found');
+  const after = Math.max(0, Number(ctx.query.get('after')) || 0);
+  const rows = after
+    ? await all(`SELECT m.*, u.username, u.full_name FROM messages m JOIN users u ON u.id=m.sender_id WHERE m.room=? AND m.id>? ORDER BY m.id ASC LIMIT 100`, [room, after])
+    : (await all(`SELECT m.*, u.username, u.full_name FROM messages m JOIN users u ON u.id=m.sender_id WHERE m.room=? ORDER BY m.id DESC LIMIT 60`, [room])).reverse();
+  const lastId = rows.length ? Number(rows[rows.length - 1].id) : 0;
+  if (lastId) {
+    await run(`INSERT INTO chat_reads (user_id, room, last_id) VALUES (?,?,?)
+               ON CONFLICT (user_id, room) DO UPDATE SET last_id = CASE WHEN excluded.last_id > chat_reads.last_id THEN excluded.last_id ELSE chat_reads.last_id END`, [me.id, room, lastId]);
+  }
+  const out = { room, kind: info.kind, messages: rows.map((r) => msgOut(r, me.id)) };
+  if (info.kind === 'dm') {
+    const pu = await getUser(info.peer);
+    if (!pu) throw new HttpError(404, 'Player not found');
+    out.peer = peerInfo(pu);
+    out.online = lobby.isOnline(pu.id);
+  }
+  return out;
+});
+
+router.add('POST', '/api/chats/:room/messages', async (ctx) => {
+  const me = await requireUser(ctx);
+  const room = ctx.params.room;
+  const info = roomOk(room, me.id);
+  if (!info) throw new HttpError(404, 'Chat not found');
+  limit(`chat:${me.id}`, 15, 10_000);
+  const text = String(ctx.body.text ?? '').replace(/[\u0000-\u0008\u000b-\u001f]/g, '').replace(/\s+/g, ' ').trim().slice(0, MSG_MAX);
+  if (!text) throw new HttpError(400, 'Type a message first');
+  if (info.kind === 'dm' && !(await getUser(info.peer))) throw new HttpError(404, 'Player not found');
+  const at = Date.now();
+  await run('INSERT INTO messages (room, sender_id, text, created_at) VALUES (?,?,?,?)', [room, me.id, text, at]);
+  const row = await one('SELECT id FROM messages WHERE room=? AND sender_id=? AND created_at=? ORDER BY id DESC LIMIT 1', [room, me.id, at]);
+  const msg = { id: Number(row.id), from: me.id, name: me.full_name || me.username, text, at };
+  const push = { t: 'chat', room, kind: info.kind, msg };
+  if (info.kind === 'dm') {
+    lobby.sendTo(info.peer, { ...push, peer: peerInfo(me) });
+    lobby.sendTo(me.id, { ...push, peer: peerInfo(await getUser(info.peer)), echo: true });
+  } else {
+    for (const id of lobby.conns.keys()) lobby.sendTo(id, id === me.id ? { ...push, echo: true } : push);
+  }
+  await run(`INSERT INTO chat_reads (user_id, room, last_id) VALUES (?,?,?)
+             ON CONFLICT (user_id, room) DO UPDATE SET last_id = excluded.last_id`, [me.id, room, msg.id]);
+  return { message: { ...msg, mine: true } };
+});
+
+router.add('GET', '/api/users/search', async (ctx) => {
+  const me = await requireUser(ctx);
+  limit(`usearch:${me.id}`, 40, 60_000);
+  const q = String(ctx.query.get('q') || '').trim().slice(0, 30).toLowerCase();
+  if (q.length < 2) return { users: [] };
+  const rows = await all(
+    `SELECT id, username, full_name, avatar_v FROM users WHERE email_verified=1 AND id<>? AND (lower(username) LIKE ? OR lower(full_name) LIKE ?) ORDER BY lower(username) LIMIT 15`,
+    [me.id, `%${q.replace(/[%_]/g, '')}%`, `%${q.replace(/[%_]/g, '')}%`]);
+  return { users: rows.map((u) => ({ ...peerInfo(u), room: dmRoom(me.id, u.id), online: lobby.isOnline(u.id) })) };
 });
 
 /* ------------------------------------------------------------------ */

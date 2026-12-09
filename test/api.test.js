@@ -257,3 +257,41 @@ test('game mode (rules) is applied to online matches and only same-mode players 
   assert.equal(m.state.rules, 'hard');
   for (const w of ws) w.ws.close();
 });
+
+test('messages: global + direct chats, unread counts, privacy', async () => {
+  const a = await signUp('Chat Alpha', `chat.a${uniq}@gmail.com`, `0701${String(uniq).padStart(7, '0').slice(-6)}`);
+  const b = await signUp('Chat Beta', `chat.b${uniq}@gmail.com`, `0702${String(uniq).padStart(7, '0').slice(-6)}`);
+  const c = await signUp('Chat Gamma', `chat.c${uniq}@gmail.com`, `0703${String(uniq).padStart(7, '0').slice(-6)}`);
+  const room = `dm-${Math.min(a.user.id, b.user.id)}-${Math.max(a.user.id, b.user.id)}`;
+
+  const found = await call('GET', '/api/users/search?q=chat%20be', null, a.cookie);
+  assert.equal(found.status, 200);
+  assert.ok(found.data.users.some((u) => u.id === b.user.id && u.room === room));
+
+  const sent = await call('POST', `/api/chats/${room}/messages`, { text: '  GG   that 6 was lucky ' }, a.cookie);
+  assert.equal(sent.status, 200, JSON.stringify(sent.data));
+  assert.equal(sent.data.message.text, 'GG that 6 was lucky');
+
+  const list = await call('GET', '/api/chats', null, b.cookie);
+  const dm = list.data.chats.find((x) => x.room === room);
+  assert.equal(dm.unread, 1);
+  assert.equal(dm.peer.id, a.user.id);
+  assert.equal(list.data.chats[0].room, 'global');
+
+  const hist = await call('GET', `/api/chats/${room}/messages`, null, b.cookie);
+  assert.equal(hist.data.messages.length, 1);
+  assert.equal(hist.data.messages[0].mine, false);
+  const after = await call('GET', '/api/chats', null, b.cookie);
+  assert.equal(after.data.chats.find((x) => x.room === room).unread, 0);
+
+  // a third player can neither read nor write someone else's chat
+  assert.equal((await call('GET', `/api/chats/${room}/messages`, null, c.cookie)).status, 404);
+  assert.equal((await call('POST', `/api/chats/${room}/messages`, { text: 'hi' }, c.cookie)).status, 404);
+  assert.equal((await call('POST', '/api/chats/dm-9-3/messages', { text: 'hi' }, c.cookie)).status, 404);
+
+  const g = await call('POST', '/api/chats/global/messages', { text: 'Who is ready?' }, a.cookie);
+  assert.equal(g.status, 200);
+  const gl = await call('GET', '/api/chats/global/messages', null, c.cookie);
+  assert.equal(gl.data.messages.at(-1).text, 'Who is ready?');
+  assert.equal((await call('POST', '/api/chats/global/messages', { text: '   ' }, a.cookie)).status, 400);
+});

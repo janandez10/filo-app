@@ -5,6 +5,7 @@ import { esc, $, fmt, toast, modal, confirmModal, countdown, avatarHtml } from '
 import { loginScreen, registerScreen, verifyScreen, forgotScreen } from './auth.js';
 import { OfflineController, OnlineController, setFullscreen } from './game.js';
 import { pickTeams } from './teams.js';
+import { chatsScreen, chatScreen } from './chats.js';
 
 const app = document.getElementById('app');
 
@@ -19,7 +20,14 @@ const ctx = {
   go(route) { if (location.hash !== `#/${route}`) location.hash = `#/${route}`; else render(); },
   loggedIn(user) { ctx.user = user; ctx.serverDown = false; cacheUser(user); startRealtime(); ctx.go('home'); },
   retryServer: () => retryServer(),
+  unread: 0,
+  setUnread(n) { ctx.unread = Math.max(0, n | 0); paintBadges(); },
+  async refreshUnread() { try { ctx.setUnread((await api.get('/api/chats')).unread); } catch { /* offline */ } },
 };
+
+function paintBadges() {
+  document.querySelectorAll('.nav-badge').forEach((b) => { b.hidden = !ctx.unread; b.textContent = ctx.unread > 99 ? '99+' : ctx.unread; });
+}
 
 /* Last signed-in user, remembered so the offline home can greet them by name. */
 const LAST_USER_KEY = 'll_last_user';
@@ -42,6 +50,7 @@ const displayName = (u) => (u?.fullName || u?.username || '').trim();
 /* Theme                                                               */
 /* ------------------------------------------------------------------ */
 const THEMES = [
+  { id: 'pitch', name: 'Football Night', sw: ['#05080c', '#101820', '#22c55e', '#f7c531'] },
   { id: 'matatu', name: 'Blue, Black & Gold', sw: ['#0a0b0f', '#14171f', '#2f6df6', '#f7c531'] },
   { id: 'midnight', name: 'Midnight Blue', sw: ['#0b0f1a', '#131b2e', '#3b82f6', '#f5b82e'] },
   { id: 'emerald', name: 'Emerald', sw: ['#0b1210', '#13201c', '#10b981', '#f5b82e'] },
@@ -51,7 +60,10 @@ function applyTheme(id) {
   document.documentElement.dataset.theme = id;
   try { localStorage.setItem('ll_theme', id); } catch { /* storage unavailable */ }
 }
-try { applyTheme(localStorage.getItem('ll_theme') || 'matatu'); } catch { applyTheme('matatu'); }
+try {
+  const saved = localStorage.getItem('ll_theme');
+  applyTheme(!saved || saved === 'matatu' ? 'pitch' : saved);   // the old blue/black/gold default becomes the football look
+} catch { applyTheme('pitch'); }
 
 /* ------------------------------------------------------------------ */
 /* Ticker                                                              */
@@ -78,11 +90,21 @@ function startRealtime() {
     ctx.user = m.me;
     ctx.presence = m.presence;
     if (m.stake) ctx.myStake = m.stake;
+    ctx.refreshUnread();
     m.ticker.forEach((t) => pushTicker(t.text));
     if (!m.ticker.length) pushTicker('Welcome to Ludo League — pick a player or open a Party table!');
     refreshChrome();
   });
   socket.on('me', (m) => { ctx.user = m.me; refreshChrome(); });
+  socket.on('chat', (m) => {
+    if (ctx.onChat?.(m)) return;           // the open chat shows it
+    if (m.echo) return;
+    ctx.setUnread(ctx.unread + 1);
+    if (m.kind === 'dm' && ctx.route !== 'game') {
+      const who = m.peer?.fullName || m.peer?.username || 'Player';
+      toast(`💬 ${who}: ${m.msg.text.slice(0, 60)}`, 'info', 4000);
+    }
+  });
   socket.on('presence', (m) => { ctx.presence = m; announceTables(m.tables || []); refreshChrome(); });
   socket.on('kicked', (m) => {
     // Another device logged in to this account.
@@ -261,22 +283,30 @@ function homeScreen() {
       </div>
     </section>
     ${offlineTiles()}
+    <p class="home-links"><button class="link-btn" data-modal="theme">Theme</button><span>·</span><button class="link-btn" data-modal="contact">Contact us</button></p>
     ${navBar(true)}`;
   wireHome();
   return () => {};
 }
 
-function navBar(online) {
-  const item = (ico, label, attr, cls = '') => `<button class="nav-it ${cls}" ${attr}><i>${ICON[ico]}</i><span>${label}</span></button>`;
+function navBar(online, active = 'home') {
+  const item = (ico, label, attr, cls = '', extra = '') => `<button class="nav-it ${cls}" ${attr}><i>${ICON[ico]}${extra}</i><span>${label}</span></button>`;
+  const on = (k) => (active === k ? 'on' : '');
+  const badge = `<b class="nav-badge" ${ctx.unread ? '' : 'hidden'}>${ctx.unread > 99 ? '99+' : ctx.unread}</b>`;
   return `<nav class="bottom-nav glass">
-    ${item('home', 'Home', 'data-home', 'on')}
-    ${item('rules', 'Rules', 'data-modal="rules"')}
+    ${item('home', 'Home', 'data-go="home"', on('home'))}
+    ${online ? item('contact', 'Messages', 'data-go="messages"', on('messages'), badge) : ''}
     ${online ? item('wallet', 'Wallet', 'data-modal="coins"') : ''}
     ${online && ctx.config.freeCoins ? item('trophy', 'Earn', 'data-modal="earn"') : ''}
-    ${item('theme', 'Theme', 'data-modal="theme"')}
-    ${online ? item('contact', 'Contact', 'data-modal="contact"') : item('home', 'Go online', 'data-retry')}
-    ${online ? item('account', 'Account', 'data-modal="profile"') : ''}
+    ${item('rules', 'Rules', 'data-modal="rules"')}
+    ${online ? item('account', 'Account', 'data-modal="profile"') : item('home', 'Go online', 'data-retry')}
   </nav>`;
+}
+
+function wireNav() {
+  app.querySelectorAll('[data-modal]').forEach((b) => { b.onclick = () => MODALS[b.dataset.modal](); });
+  app.querySelectorAll('[data-retry]').forEach((b) => { b.onclick = retryServer; });
+  app.querySelectorAll('[data-go]').forEach((b) => { b.onclick = () => ctx.go(b.dataset.go); });
 }
 
 function wireHome() {
@@ -284,9 +314,7 @@ function wireHome() {
   app.querySelectorAll('[data-online]').forEach((el) => el.addEventListener('click', (e) => { e.stopPropagation(); ctx.go('online'); }));
   app.querySelectorAll('[data-soon]').forEach((b) => { b.onclick = () => toast(`${b.dataset.soon} are coming soon`); });
   app.querySelectorAll('[data-offline]').forEach((b) => { b.onclick = () => startOffline(b.dataset.offline); });
-  app.querySelectorAll('[data-modal]').forEach((b) => { b.onclick = () => MODALS[b.dataset.modal](); });
-  app.querySelectorAll('[data-retry]').forEach((b) => { b.onclick = retryServer; });
-  app.querySelectorAll('[data-home]').forEach((b) => { b.onclick = () => window.scrollTo({ top: 0, behavior: 'smooth' }); });
+  wireNav();
 }
 
 /* ------------------------------------------------------------------ */
@@ -330,6 +358,7 @@ function offlineHomeScreen() {
     </section>
     ${rulesBar()}
     ${offlineTiles()}
+    <p class="home-links"><button class="link-btn" data-modal="theme">Theme</button></p>
     ${navBar(false)}`;
   wireHome();
   return null;
@@ -894,10 +923,16 @@ function profileModal() {
 /* Router                                                              */
 /* ------------------------------------------------------------------ */
 const PUBLIC_ROUTES = { login: loginScreen, register: registerScreen, verify: verifyScreen, forgot: forgotScreen };
-const PRIVATE_ROUTES = { home: homeScreen, online: lobbyScreen };
+const PRIVATE_ROUTES = {
+  home: homeScreen,
+  online: lobbyScreen,
+  messages: (el, c) => chatsScreen(el, c, { navBar, wireNav }),
+  chat: (el, c, arg) => chatScreen(el, c, arg),
+};
 
 function render() {
-  let route = location.hash.replace(/^#\/?/, '') || (ctx.user ? 'home' : 'login');
+  const [hashRoute, routeArg] = location.hash.replace(/^#\/?/, '').split('/');
+  let route = hashRoute || (ctx.user ? 'home' : 'login');
   if (route === 'game' && ctx.route === 'game' && ctx.activeGame) return; // already in game
   ctx.cleanup?.();
   ctx.cleanup = null;
@@ -911,10 +946,12 @@ function render() {
   if (!ctx.user && !PUBLIC_ROUTES[route]) route = 'login';
   if (ctx.user && PUBLIC_ROUTES[route]) route = 'home';
   ctx.route = route;
-  if (location.hash !== `#/${route}`) history.replaceState(null, '', `#/${route}`);
+  if (route === 'chat' && !/^(global|dm-\d+-\d+)$/.test(routeArg || '')) route = 'messages';
+  const canon = route === 'chat' ? `chat/${routeArg}` : route;
+  if (location.hash !== `#/${canon}`) history.replaceState(null, '', `#/${canon}`);
   window.scrollTo(0, 0);
-  const screen = PUBLIC_ROUTES[route] || PRIVATE_ROUTES[route];
-  ctx.cleanup = screen(app, ctx) || null;
+  const screen = PUBLIC_ROUTES[route] || PRIVATE_ROUTES[route] || homeScreen;
+  ctx.cleanup = screen(app, ctx, routeArg) || null;
 }
 
 window.addEventListener('hashchange', render);
@@ -925,6 +962,7 @@ window.__llBack = () => {
   if (close) { close.click(); return true; }
   if (document.querySelector('#modal-root .modal-backdrop')) return true; // non-dismissible dialog
   if (ctx.route === 'game' && ctx.activeGame) { ctx.activeGame.requestLeave(); return true; }
+  if (ctx.route === 'chat') { ctx.go('messages'); return true; }
   if (ctx.route && !['home', 'login'].includes(ctx.route)) { ctx.go(ctx.user ? 'home' : 'login'); return true; }
   return false;
 };
