@@ -280,7 +280,7 @@ test('messages: global + direct chats, unread counts, privacy', async () => {
 
   const hist = await call('GET', `/api/chats/${room}/messages`, null, b.cookie);
   assert.equal(hist.data.messages.length, 1);
-  assert.equal(hist.data.messages[0].mine, false);
+  assert.equal(hist.data.messages[0].from, a.user.id);
   const after = await call('GET', '/api/chats', null, b.cookie);
   assert.equal(after.data.chats.find((x) => x.room === room).unread, 0);
 
@@ -294,4 +294,34 @@ test('messages: global + direct chats, unread counts, privacy', async () => {
   const gl = await call('GET', '/api/chats/global/messages', null, c.cookie);
   assert.equal(gl.data.messages.at(-1).text, 'Who is ready?');
   assert.equal((await call('POST', '/api/chats/global/messages', { text: '   ' }, a.cookie)).status, 400);
+
+  // sticker, reply, edit, delete, voice note
+  const st = await call('POST', `/api/chats/${room}/messages`, { kind: 'sticker', text: '🔥' }, b.cookie);
+  assert.equal(st.data.message.kind, 'sticker');
+  assert.equal((await call('POST', `/api/chats/${room}/messages`, { kind: 'sticker', text: 'nope' }, b.cookie)).status, 400);
+  const rp = await call('POST', `/api/chats/${room}/messages`, { text: 'replying', replyTo: sent.data.message.id }, b.cookie);
+  assert.equal(rp.data.message.reply.id, sent.data.message.id);
+  assert.equal(rp.data.message.reply.text, 'GG that 6 was lucky');
+  const ed = await call('POST', `/api/chats/${room}/messages/${rp.data.message.id}/edit`, { text: 'replying (fixed)' }, b.cookie);
+  assert.equal(ed.data.message.text, 'replying (fixed)');
+  assert.equal(ed.data.message.edited, true);
+  assert.equal((await call('POST', `/api/chats/${room}/messages/${rp.data.message.id}/edit`, { text: 'hack' }, a.cookie)).status, 403);
+  const audio = Buffer.from('fake-opus-bytes-0123456789').toString('base64');
+  const vn = await call('POST', `/api/chats/${room}/messages`, { kind: 'voice', mime: 'audio/webm;codecs=opus', data: audio, dur: 7 }, a.cookie);
+  assert.equal(vn.status, 200, JSON.stringify(vn.data));
+  assert.equal(vn.data.message.dur, 7);
+  const media = await fetch(BASE + vn.data.message.media, { headers: { Cookie: b.cookie } });
+  assert.equal(media.status, 200);
+  assert.equal(media.headers.get('content-type'), 'audio/webm');
+  assert.equal(Buffer.from(await media.arrayBuffer()).toString(), 'fake-opus-bytes-0123456789');
+  const part = await fetch(BASE + vn.data.message.media, { headers: { Cookie: b.cookie, Range: 'bytes=0-3' } });
+  assert.equal(part.status, 206);
+  assert.equal(await part.text(), 'fake');
+  assert.equal((await fetch(BASE + vn.data.message.media, { headers: { Cookie: c.cookie } })).status, 404);
+  assert.equal((await call('POST', `/api/chats/${room}/messages`, { kind: 'voice', mime: 'text/html', data: audio, dur: 3 }, a.cookie)).status, 400);
+  const del = await call('POST', `/api/chats/${room}/messages/${vn.data.message.id}/delete`, {}, a.cookie);
+  assert.equal(del.data.message.deleted, true);
+  assert.equal(del.data.message.media, null);
+  assert.equal((await fetch(BASE + vn.data.message.media, { headers: { Cookie: b.cookie } })).status, 404);
+  assert.equal((await call('POST', `/api/chats/${room}/messages/${vn.data.message.id}/delete`, {}, b.cookie)).status, 403);
 });

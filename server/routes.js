@@ -499,9 +499,17 @@ router.add('GET', '/api/leaderboard', async (ctx) => {
 
 /* ------------------------------------------------------------------ */
 /* Messages: Global Chat + direct chats (rooms 'global' and 'dm-<a>-<b>') */
+/* Text, stickers, voice notes, video notes; reply, edit, delete.        */
 /* ------------------------------------------------------------------ */
 
 const MSG_MAX = 300;
+export const STICKERS = ['😂', '😎', '🔥', '👏', '😭', '💪', '🎲', '🏆', '👑', '🤝', '😡', '🥳', '💀', '🙏', '❤️', '👍', '🤣', '😤', '🍀', '⚡', '🎯', '🤯', '😴', '🫡'];
+const MEDIA = {
+  voice: { max: 1_800_000, dur: 120, mimes: /^audio\/(webm|ogg|mp4|mpeg|aac|x-m4a)(;.*)?$/ },
+  video: { max: 7_000_000, dur: 45, mimes: /^video\/(webm|mp4|quicktime)(;.*)?$/ },
+};
+const MEDIA_KEEP_MS = 14 * 86400_000;
+
 const roomOk = (room, uid) => {
   if (room === 'global') return { kind: 'global' };
   const m = /^dm-(\d+)-(\d+)$/.exec(room);
@@ -512,7 +520,40 @@ const roomOk = (room, uid) => {
 };
 const dmRoom = (x, y) => `dm-${Math.min(x, y)}-${Math.max(x, y)}`;
 const peerInfo = (u) => ({ id: u.id, username: u.username, fullName: u.full_name || '', avatarV: u.avatar_v || 0 });
-const msgOut = (r, me) => ({ id: Number(r.id), from: r.sender_id, name: r.full_name || r.username, text: r.text, at: Number(r.created_at), mine: r.sender_id === me });
+const previewOf = (r) => (r.deleted ? '🚫 Message deleted' : r.kind === 'voice' ? '🎤 Voice message' : r.kind === 'video' ? '🎥 Video message' : r.kind === 'sticker' ? `${r.text} Sticker` : r.text);
+const SEL = 'm.id, m.room, m.sender_id, m.text, m.created_at, m.kind, m.media, m.dur, m.reply_to, m.edited_at, m.deleted, u.username, u.full_name, u.avatar_v';
+const FROM = 'FROM messages m JOIN users u ON u.id = m.sender_id';
+
+/** Rows → client messages (adds the quoted message for replies). */
+async function hydrate(rows) {
+  const ids = [...new Set(rows.map((r) => r.reply_to).filter(Boolean).map(Number))];
+  const quoted = new Map();
+  if (ids.length) {
+    const q = await all(`SELECT ${SEL} ${FROM} WHERE m.id IN (${ids.map(() => '?').join(',')})`, ids);
+    for (const r of q) quoted.set(Number(r.id), { id: Number(r.id), name: r.full_name || r.username, text: previewOf(r) });
+  }
+  return rows.map((r) => ({
+    id: Number(r.id), from: r.sender_id, name: r.full_name || r.username, av: r.avatar_v || 0,
+    kind: r.kind || 'text', text: r.deleted ? '' : r.text, dur: Number(r.dur || 0),
+    media: r.media && !r.deleted ? `/api/media/${r.media}` : null,
+    at: Number(r.created_at), edited: !!r.edited_at, deleted: !!r.deleted,
+    reply: r.reply_to ? (quoted.get(Number(r.reply_to)) || { id: Number(r.reply_to), name: '', text: 'Message' }) : null,
+  }));
+}
+async function loadMsg(id) { return (await hydrate([await one(`SELECT ${SEL} ${FROM} WHERE m.id=?`, [id])]))[0]; }
+
+function pushChat(room, info, me, payload, extra = {}) {
+  if (info.kind === 'dm') {
+    lobby.sendTo(info.peer, { ...payload, room, kind: 'dm', peer: extra.mePeer });
+    lobby.sendTo(me.id, { ...payload, room, kind: 'dm', peer: extra.peerPeer, echo: true });
+  } else {
+    for (const id of lobby.conns.keys()) lobby.sendTo(id, { ...payload, room, kind: 'global', echo: id === me.id });
+  }
+}
+async function pushCtx(info, me) {
+  if (info.kind !== 'dm') return {};
+  return { mePeer: peerInfo(me), peerPeer: peerInfo(await getUser(info.peer)) };
+}
 
 async function chatRoomsFor(uid) {
   const rows = await all(
@@ -524,11 +565,10 @@ async function chatRoomsFor(uid) {
 
 async function chatSummary(uid, room) {
   const info = roomOk(room, uid);
-  const last = await one(
-    `SELECT m.id, m.sender_id, m.text, m.created_at, u.username, u.full_name FROM messages m JOIN users u ON u.id=m.sender_id WHERE m.room=? ORDER BY m.id DESC LIMIT 1`, [room]);
+  const last = await one(`SELECT ${SEL} ${FROM} WHERE m.room=? ORDER BY m.id DESC LIMIT 1`, [room]);
   const rd = await one('SELECT last_id FROM chat_reads WHERE user_id=? AND room=?', [uid, room]);
-  const unread = await one('SELECT COUNT(*) AS n FROM messages WHERE room=? AND id>? AND sender_id<>?', [room, rd?.last_id || 0, uid]);
-  const out = { room, kind: info.kind, unread: Math.min(Number(unread?.n || 0), 99), last: last ? { text: last.text, at: Number(last.created_at), mine: last.sender_id === uid, name: last.full_name || last.username } : null };
+  const unread = await one('SELECT COUNT(*) AS n FROM messages WHERE room=? AND id>? AND sender_id<>? AND deleted=0', [room, rd?.last_id || 0, uid]);
+  const out = { room, kind: info.kind, unread: Math.min(Number(unread?.n || 0), 99), last: last ? { text: previewOf(last), at: Number(last.created_at), mine: last.sender_id === uid, name: last.full_name || last.username } : null };
   if (info.kind === 'dm') {
     const pu = await getUser(info.peer);
     if (!pu) return null;
@@ -545,6 +585,8 @@ router.add('GET', '/api/chats', async (ctx) => {
   return { chats, unread: chats.reduce((n, c) => n + c.unread, 0) };
 });
 
+router.add('GET', '/api/chats/stickers', async (ctx) => { await requireUser(ctx); return { stickers: STICKERS }; });
+
 router.add('GET', '/api/chats/:room/messages', async (ctx) => {
   const me = await requireUser(ctx);
   const room = ctx.params.room;
@@ -552,14 +594,14 @@ router.add('GET', '/api/chats/:room/messages', async (ctx) => {
   if (!info) throw new HttpError(404, 'Chat not found');
   const after = Math.max(0, Number(ctx.query.get('after')) || 0);
   const rows = after
-    ? await all(`SELECT m.*, u.username, u.full_name FROM messages m JOIN users u ON u.id=m.sender_id WHERE m.room=? AND m.id>? ORDER BY m.id ASC LIMIT 100`, [room, after])
-    : (await all(`SELECT m.*, u.username, u.full_name FROM messages m JOIN users u ON u.id=m.sender_id WHERE m.room=? ORDER BY m.id DESC LIMIT 60`, [room])).reverse();
+    ? await all(`SELECT ${SEL} ${FROM} WHERE m.room=? AND m.id>? ORDER BY m.id ASC LIMIT 100`, [room, after])
+    : (await all(`SELECT ${SEL} ${FROM} WHERE m.room=? ORDER BY m.id DESC LIMIT 60`, [room])).reverse();
   const lastId = rows.length ? Number(rows[rows.length - 1].id) : 0;
   if (lastId) {
     await run(`INSERT INTO chat_reads (user_id, room, last_id) VALUES (?,?,?)
                ON CONFLICT (user_id, room) DO UPDATE SET last_id = CASE WHEN excluded.last_id > chat_reads.last_id THEN excluded.last_id ELSE chat_reads.last_id END`, [me.id, room, lastId]);
   }
-  const out = { room, kind: info.kind, messages: rows.map((r) => msgOut(r, me.id)) };
+  const out = { room, kind: info.kind, messages: await hydrate(rows) };
   if (info.kind === 'dm') {
     const pu = await getUser(info.peer);
     if (!pu) throw new HttpError(404, 'Player not found');
@@ -575,23 +617,95 @@ router.add('POST', '/api/chats/:room/messages', async (ctx) => {
   const info = roomOk(room, me.id);
   if (!info) throw new HttpError(404, 'Chat not found');
   limit(`chat:${me.id}`, 15, 10_000);
-  const text = String(ctx.body.text ?? '').replace(/[\u0000-\u0008\u000b-\u001f]/g, '').replace(/\s+/g, ' ').trim().slice(0, MSG_MAX);
-  if (!text) throw new HttpError(400, 'Type a message first');
   if (info.kind === 'dm' && !(await getUser(info.peer))) throw new HttpError(404, 'Player not found');
-  const at = Date.now();
-  await run('INSERT INTO messages (room, sender_id, text, created_at) VALUES (?,?,?,?)', [room, me.id, text, at]);
-  const row = await one('SELECT id FROM messages WHERE room=? AND sender_id=? AND created_at=? ORDER BY id DESC LIMIT 1', [room, me.id, at]);
-  const msg = { id: Number(row.id), from: me.id, name: me.full_name || me.username, text, at };
-  const push = { t: 'chat', room, kind: info.kind, msg };
-  if (info.kind === 'dm') {
-    lobby.sendTo(info.peer, { ...push, peer: peerInfo(me) });
-    lobby.sendTo(me.id, { ...push, peer: peerInfo(await getUser(info.peer)), echo: true });
+  const kind = ['text', 'sticker', 'voice', 'video'].includes(ctx.body.kind) ? ctx.body.kind : 'text';
+  let text = '';
+  let media = null;
+  let dur = 0;
+  if (kind === 'text') {
+    text = String(ctx.body.text ?? '').replace(/[\u0000-\u0008\u000b-\u001f]/g, '').replace(/\s+/g, ' ').trim().slice(0, MSG_MAX);
+    if (!text) throw new HttpError(400, 'Type a message first');
+  } else if (kind === 'sticker') {
+    text = String(ctx.body.text ?? '');
+    if (!STICKERS.includes(text)) throw new HttpError(400, 'Unknown sticker');
   } else {
-    for (const id of lobby.conns.keys()) lobby.sendTo(id, id === me.id ? { ...push, echo: true } : push);
+    const spec = MEDIA[kind];
+    const mime = String(ctx.body.mime || '');
+    const data = String(ctx.body.data || '');
+    if (!spec.mimes.test(mime)) throw new HttpError(400, 'Unsupported recording format');
+    if (!data || data.length > spec.max * 1.4 || !/^[A-Za-z0-9+/=]+$/.test(data)) throw new HttpError(400, 'Recording is too large');
+    if (Buffer.byteLength(data, 'base64') > spec.max) throw new HttpError(400, `Keep ${kind === 'voice' ? 'voice notes' : 'video notes'} shorter`);
+    dur = Math.max(1, Math.min(spec.dur, Math.round(Number(ctx.body.dur) || 1)));
+    media = crypto.randomBytes(12).toString('hex');
+    const t0 = Date.now();
+    await run('DELETE FROM chat_media WHERE created_at < ?', [t0 - MEDIA_KEEP_MS]);
+    await run('INSERT INTO chat_media (id, room, owner_id, mime, data, created_at) VALUES (?,?,?,?,?,?)', [media, room, me.id, mime.split(';')[0], data, t0]);
   }
+  let replyTo = null;
+  if (ctx.body.replyTo) {
+    const q = await one('SELECT id FROM messages WHERE id=? AND room=?', [Number(ctx.body.replyTo), room]);
+    if (q) replyTo = Number(q.id);
+  }
+  const at = Date.now();
+  await run('INSERT INTO messages (room, sender_id, text, created_at, kind, media, dur, reply_to) VALUES (?,?,?,?,?,?,?,?)', [room, me.id, text, at, kind, media, dur, replyTo]);
+  const row = await one('SELECT id FROM messages WHERE room=? AND sender_id=? AND created_at=? ORDER BY id DESC LIMIT 1', [room, me.id, at]);
+  const msg = await loadMsg(row.id);
+  await pushChat(room, info, me, { t: 'chat', msg }, await pushCtx(info, me));
   await run(`INSERT INTO chat_reads (user_id, room, last_id) VALUES (?,?,?)
              ON CONFLICT (user_id, room) DO UPDATE SET last_id = excluded.last_id`, [me.id, room, msg.id]);
-  return { message: { ...msg, mine: true } };
+  return { message: msg };
+});
+
+async function ownMessage(ctx) {
+  const me = await requireUser(ctx);
+  const room = ctx.params.room;
+  const info = roomOk(room, me.id);
+  if (!info) throw new HttpError(404, 'Chat not found');
+  const m = await one('SELECT * FROM messages WHERE id=? AND room=?', [Number(ctx.params.id), room]);
+  if (!m) throw new HttpError(404, 'Message not found');
+  if (m.sender_id !== me.id) throw new HttpError(403, 'You can only change your own messages');
+  if (m.deleted) throw new HttpError(400, 'Message was deleted');
+  return { me, room, info, m };
+}
+
+router.add('POST', '/api/chats/:room/messages/:id/edit', async (ctx) => {
+  const { me, room, info, m } = await ownMessage(ctx);
+  limit(`chatedit:${me.id}`, 20, 60_000);
+  if (m.kind !== 'text') throw new HttpError(400, 'Only text messages can be edited');
+  const text = String(ctx.body.text ?? '').replace(/[\u0000-\u0008\u000b-\u001f]/g, '').replace(/\s+/g, ' ').trim().slice(0, MSG_MAX);
+  if (!text) throw new HttpError(400, 'Message cannot be empty');
+  await run('UPDATE messages SET text=?, edited_at=? WHERE id=?', [text, Date.now(), m.id]);
+  const msg = await loadMsg(m.id);
+  await pushChat(room, info, me, { t: 'chatUpdate', msg }, await pushCtx(info, me));
+  return { message: msg };
+});
+
+router.add('POST', '/api/chats/:room/messages/:id/delete', async (ctx) => {
+  const { me, room, info, m } = await ownMessage(ctx);
+  await run("UPDATE messages SET deleted=1, text='', media=NULL WHERE id=?", [m.id]);
+  if (m.media) await run('DELETE FROM chat_media WHERE id=?', [m.media]);
+  const msg = await loadMsg(m.id);
+  await pushChat(room, info, me, { t: 'chatUpdate', msg }, await pushCtx(info, me));
+  return { message: msg };
+});
+
+/** Voice / video note bytes (supports Range so <audio>/<video> can seek). */
+router.add('GET', '/api/media/:id', async (ctx) => {
+  const me = await requireUser(ctx);
+  const r = await one('SELECT * FROM chat_media WHERE id=?', [ctx.params.id]);
+  if (!r || !roomOk(r.room, me.id)) throw new HttpError(404, 'Not found');
+  const buf = Buffer.from(r.data, 'base64');
+  const headers = { 'Content-Type': r.mime, 'Accept-Ranges': 'bytes', 'Cache-Control': 'private, max-age=86400' };
+  const range = /^bytes=(\d*)-(\d*)$/.exec(ctx.req.headers.range || '');
+  if (range && (range[1] || range[2])) {
+    let start = range[1] ? Number(range[1]) : Math.max(0, buf.length - Number(range[2]));
+    let end = range[1] && range[2] ? Number(range[2]) : buf.length - 1;
+    end = Math.min(end, buf.length - 1);
+    if (start > end) { ctx.raw = { status: 416, headers: { ...headers, 'Content-Range': `bytes */${buf.length}` }, body: '' }; return; }
+    ctx.raw = { status: 206, headers: { ...headers, 'Content-Range': `bytes ${start}-${end}/${buf.length}`, 'Content-Length': end - start + 1 }, body: buf.subarray(start, end + 1) };
+    return;
+  }
+  ctx.raw = { status: 200, headers: { ...headers, 'Content-Length': buf.length }, body: buf };
 });
 
 router.add('GET', '/api/users/search', async (ctx) => {

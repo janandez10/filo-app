@@ -16,7 +16,11 @@ import android.view.WindowInsetsController;
 import android.view.WindowManager;
 import android.webkit.CookieManager;
 import android.webkit.JavascriptInterface;
+import android.Manifest;
+import android.content.pm.PackageManager;
+import android.webkit.PermissionRequest;
 import android.webkit.WebChromeClient;
+import java.util.ArrayList;
 import android.webkit.WebResourceError;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebResourceResponse;
@@ -50,6 +54,8 @@ public class MainActivity extends FragmentActivity {
     private long stoppedAt = 0;      // when the app last went to the background
     private boolean skipLock = false; // photo picker / camera also leave the app briefly
     private static final int REQ_FILE = 4711;
+    private static final int REQ_MEDIA = 4712;
+    private PermissionRequest pendingMedia;
     private ValueCallback<Uri[]> filePathCallback;
     private Uri cameraUri;
 
@@ -67,6 +73,20 @@ public class MainActivity extends FragmentActivity {
             cameraUri = null;
             return null;
         }
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] results) {
+        super.onRequestPermissionsResult(requestCode, permissions, results);
+        if (requestCode != REQ_MEDIA) return;
+        skipLock = false;
+        stoppedAt = 0;
+        PermissionRequest req = pendingMedia;
+        pendingMedia = null;
+        if (req == null) return;
+        boolean ok = results.length > 0;
+        for (int r : results) if (r != PackageManager.PERMISSION_GRANTED) ok = false;
+        if (ok) req.grant(req.getResources()); else req.deny();
     }
 
     @Override
@@ -143,6 +163,23 @@ public class MainActivity extends FragmentActivity {
 
         web.addJavascriptInterface(new Bridge(), "LudoApp");
         web.setWebChromeClient(new WebChromeClient() {
+            // Voice and video notes in chat: ask Android for the microphone / camera, then let the page record.
+            @Override
+            public void onPermissionRequest(final PermissionRequest request) {
+                runOnUiThread(() -> {
+                    ArrayList<String> need = new ArrayList<>();
+                    for (String r : request.getResources()) {
+                        if (PermissionRequest.RESOURCE_AUDIO_CAPTURE.equals(r) && checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) need.add(Manifest.permission.RECORD_AUDIO);
+                        if (PermissionRequest.RESOURCE_VIDEO_CAPTURE.equals(r) && checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) need.add(Manifest.permission.CAMERA);
+                    }
+                    if (need.isEmpty()) { request.grant(request.getResources()); return; }
+                    if (pendingMedia != null) pendingMedia.deny();
+                    pendingMedia = request;
+                    skipLock = true;
+                    requestPermissions(need.toArray(new String[0]), REQ_MEDIA);
+                });
+            }
+
             // Profile photo: gallery picker, or the camera when the page asks for capture.
             @Override
             public boolean onShowFileChooser(WebView view, ValueCallback<Uri[]> callback, FileChooserParams params) {

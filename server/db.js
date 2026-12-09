@@ -112,9 +112,23 @@ const TABLES = (pg) => {
       room       TEXT NOT NULL,
       sender_id  INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
       text       TEXT NOT NULL,
-      created_at ${big} NOT NULL
+      created_at ${big} NOT NULL,
+      kind       TEXT NOT NULL DEFAULT 'text',
+      media      TEXT,
+      dur        INTEGER NOT NULL DEFAULT 0,
+      reply_to   INTEGER,
+      edited_at  ${big},
+      deleted    INTEGER NOT NULL DEFAULT 0
     )`,
     'CREATE INDEX IF NOT EXISTS idx_messages_room ON messages(room, id)',
+    `CREATE TABLE IF NOT EXISTS chat_media (
+      id         TEXT PRIMARY KEY,
+      room       TEXT NOT NULL,
+      owner_id   INTEGER NOT NULL,
+      mime       TEXT NOT NULL,
+      data       TEXT NOT NULL,
+      created_at ${big} NOT NULL
+    )`,
     `CREATE TABLE IF NOT EXISTS chat_reads (
       user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
       room    TEXT NOT NULL,
@@ -123,6 +137,12 @@ const TABLES = (pg) => {
     )`,
   ];
 };
+
+/** Columns added to `messages` after it first shipped (voice/video notes, stickers, replies, edit, delete). */
+const MSG_COLS = (pg) => [
+  ['kind', "TEXT NOT NULL DEFAULT 'text'"], ['media', 'TEXT'], ['dur', 'INTEGER NOT NULL DEFAULT 0'],
+  ['reply_to', 'INTEGER'], ['edited_at', pg ? 'BIGINT' : 'INTEGER'], ['deleted', 'INTEGER NOT NULL DEFAULT 0'],
+];
 
 /** Run after the tables exist: one readable, name-sorted account sheet (open this in Neon / any SQL client). */
 const POST = [
@@ -171,6 +191,7 @@ async function makePg(url) {
   await pool.query('ALTER TABLE transactions ADD COLUMN IF NOT EXISTS ref TEXT');
   await pool.query('ALTER TABLE users ADD COLUMN IF NOT EXISTS avatar TEXT');
   await pool.query('ALTER TABLE users ADD COLUMN IF NOT EXISTS avatar_v INTEGER NOT NULL DEFAULT 0');
+  for (const [col, def] of MSG_COLS(true)) await pool.query(`ALTER TABLE messages ADD COLUMN IF NOT EXISTS ${col} ${def}`);
   for (const s of POST) await pool.query(s);
   return {
     kind: 'postgres',
@@ -209,6 +230,8 @@ async function makeSqlite(file) {
     if (!cols.includes('avatar_v')) db.exec('ALTER TABLE users ADD COLUMN avatar_v INTEGER NOT NULL DEFAULT 0');
   }
   for (const s of TABLES(false)) db.exec(s);
+  const msgCols = db.prepare('PRAGMA table_info(messages)').all().map((c) => c.name);
+  for (const [col, def] of MSG_COLS(false)) if (!msgCols.includes(col)) db.exec(`ALTER TABLE messages ADD COLUMN ${col} ${def}`);
   const txCols = db.prepare('PRAGMA table_info(transactions)').all().map((c) => c.name);
   if (!txCols.includes('ref')) db.exec('ALTER TABLE transactions ADD COLUMN ref TEXT');
   for (const s of POST) db.exec(s);

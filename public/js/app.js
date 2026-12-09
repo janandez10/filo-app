@@ -50,20 +50,19 @@ const displayName = (u) => (u?.fullName || u?.username || '').trim();
 /* Theme                                                               */
 /* ------------------------------------------------------------------ */
 const THEMES = [
-  { id: 'pitch', name: 'Football Night', sw: ['#05080c', '#101820', '#22c55e', '#f7c531'] },
-  { id: 'matatu', name: 'Blue, Black & Gold', sw: ['#0a0b0f', '#14171f', '#2f6df6', '#f7c531'] },
-  { id: 'midnight', name: 'Midnight Blue', sw: ['#0b0f1a', '#131b2e', '#3b82f6', '#f5b82e'] },
-  { id: 'emerald', name: 'Emerald', sw: ['#0b1210', '#13201c', '#10b981', '#f5b82e'] },
-  { id: 'royal', name: 'Royal Purple', sw: ['#120d18', '#1e1629', '#a855f7', '#f5b82e'] },
+  { id: 'day', name: 'Ludo Day', sw: ['#eef2f4', '#ffffff', '#22c55e', '#f7c531'] },
+  { id: 'night', name: 'Stadium Night', sw: ['#05080c', '#101820', '#22c55e', '#f7c531'] },
+  { id: 'royal', name: 'Royal Gold', sw: ['#070d1f', '#101a38', '#f7c531', '#3b82f6'] },
+  { id: 'neon', name: 'Neon Arcade', sw: ['#0d0618', '#1a1030', '#a855f7', '#22d3ee'] },
 ];
+const THEME_IDS = THEMES.map((t) => t.id);
 function applyTheme(id) {
+  if (!THEME_IDS.includes(id)) id = 'day';
   document.documentElement.dataset.theme = id;
   try { localStorage.setItem('ll_theme', id); } catch { /* storage unavailable */ }
+  document.querySelector('meta[name="theme-color"]')?.setAttribute('content', { day: '#eef2f4', night: '#05080c', royal: '#070d1f', neon: '#0d0618' }[id]);
 }
-try {
-  const saved = localStorage.getItem('ll_theme');
-  applyTheme(!saved || saved === 'matatu' ? 'pitch' : saved);   // the old blue/black/gold default becomes the football look
-} catch { applyTheme('pitch'); }
+try { applyTheme(localStorage.getItem('ll_theme')); } catch { applyTheme('day'); }   // old theme names fall back to Ludo Day
 
 /* ------------------------------------------------------------------ */
 /* Ticker                                                              */
@@ -102,9 +101,11 @@ function startRealtime() {
     ctx.setUnread(ctx.unread + 1);
     if (m.kind === 'dm' && ctx.route !== 'game') {
       const who = m.peer?.fullName || m.peer?.username || 'Player';
-      toast(`💬 ${who}: ${m.msg.text.slice(0, 60)}`, 'info', 4000);
+      const t = m.msg.kind === 'voice' ? '🎤 Voice message' : m.msg.kind === 'video' ? '🎥 Video message' : m.msg.kind === 'sticker' ? `${m.msg.text} Sticker` : m.msg.text;
+      toast(`💬 ${who}: ${t.slice(0, 60)}`, 'info', 4000);
     }
   });
+  socket.on('chatUpdate', (m) => { ctx.onChatUpdate?.(m); });
   socket.on('presence', (m) => { ctx.presence = m; announceTables(m.tables || []); refreshChrome(); });
   socket.on('kicked', (m) => {
     // Another device logged in to this account.
@@ -209,6 +210,14 @@ function refreshChrome() { chromeRefreshers.forEach((f) => f()); }
 /* ------------------------------------------------------------------ */
 /* Home (Matatu League layout)                                         */
 /* ------------------------------------------------------------------ */
+const pip = (cx, cy) => `<circle cx="${cx}" cy="${cy}" r="4.2" fill="#1b2430"/>`;
+const DICE_SVG = `<svg viewBox="0 0 120 84" width="120" height="84"><g transform="rotate(-12 38 50)"><rect x="8" y="22" width="54" height="54" rx="11" fill="#e53935"/><rect x="8" y="22" width="54" height="54" rx="11" fill="url(#dg)" opacity=".35"/><g fill="#fff"><circle cx="22" cy="36" r="4.6"/><circle cx="48" cy="36" r="4.6"/><circle cx="35" cy="49" r="4.6"/><circle cx="22" cy="62" r="4.6"/><circle cx="48" cy="62" r="4.6"/></g></g>
+<g transform="rotate(14 86 40)"><rect x="62" y="6" width="50" height="50" rx="10" fill="#fff" stroke="#cfd6dc"/>${pip(76, 20)}${pip(98, 20)}${pip(76, 42)}${pip(98, 42)}</g>
+<defs><linearGradient id="dg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#fff"/><stop offset="1" stop-color="#000"/></linearGradient></defs></svg>`;
+const BOARD_SVG = `<svg viewBox="0 0 300 70" preserveAspectRatio="xMidYMax slice"><rect width="300" height="70" fill="#f4f6f8"/>
+<rect x="0" y="0" width="100" height="70" fill="#e53935"/><rect x="100" y="0" width="100" height="70" fill="#fbc02d"/><rect x="200" y="0" width="100" height="70" fill="#1e88e5"/>
+<g fill="#fff" opacity=".92"><rect x="10" y="10" width="80" height="50" rx="6"/><rect x="110" y="10" width="80" height="50" rx="6"/><rect x="210" y="10" width="80" height="50" rx="6"/></g>
+<g><circle cx="30" cy="35" r="9" fill="#e53935"/><circle cx="70" cy="35" r="9" fill="#e53935"/><circle cx="130" cy="35" r="9" fill="#fbc02d"/><circle cx="170" cy="35" r="9" fill="#fbc02d"/><circle cx="230" cy="35" r="9" fill="#1e88e5"/><circle cx="270" cy="35" r="9" fill="#1e88e5"/></g></svg>`;
 const ICON = {
   group: '<svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><circle cx="24" cy="17" r="6"/><path d="M12 38c0-7 5-12 12-12s12 5 12 12"/><circle cx="10" cy="21" r="4"/><circle cx="38" cy="21" r="4"/></svg>',
   robot: '<svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><rect x="10" y="16" width="28" height="22" rx="7"/><circle cx="19" cy="27" r="3"/><circle cx="29" cy="27" r="3"/><path d="M24 16V9"/><circle cx="24" cy="7" r="2"/><path d="M6 25v6M42 25v6"/></svg>',
@@ -267,11 +276,12 @@ function homeScreen() {
     </header>
     ${rulesBar()}
     <section class="glass hero is-button" data-online role="button" tabindex="0">
+      <div class="hero-board" aria-hidden="true">${BOARD_SVG}</div>
       <h2 class="hero-title">${ICON.group}<span>Play Online</span></h2>
       <p>Real players · live coin stakes · winner takes the pot</p>
       <div class="hero-row">
         <button class="pill" data-online>Play now</button>
-        <span class="pawns"><i class="pawn p1"></i><i class="pawn p2"></i></span>
+        <span class="dice-art" aria-hidden="true">${DICE_SVG}</span>
       </div>
     </section>
     <section class="glass cups">
