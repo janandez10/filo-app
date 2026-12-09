@@ -5,7 +5,7 @@
  *   {t:'setStake', stake}  — the stake you are open to play for (shown next to your name in the lobby)
  *   {t:"queue", mode:"quick"|"party"|"knockout", stake, players?:2|3|4 (party), rules?:"normal"|"hard"} {t:'cancelQueue'}
  *   {t:'challenge', to:userId}  — played at the opponent's stake   {t:'challengeReply', id, accept}
- *   {t:'roll'}  {t:'move', token}  {t:'leave'}  {t:'emote', e}
+ *   {t:'roll'}  {t:'move', token}  {t:'leave'}  {t:'emote', e}  {t:'chat', text}
  * Server → client:
  *   hello, me, presence, queued, unqueued, challengeIn, challengeOut, challengeClosed,
  *   match, state, gameOver, seriesOver, emote, ticker, error
@@ -126,6 +126,16 @@ class Room {
   handle(userId, msg) {
     if (this.closed || !this.state || this.state.phase === 'over') return;
     if (msg.t === 'leave') return this.forfeit(userId, 'left the match');
+    if (msg.t === 'chat') {
+      const p = this.playerFor(userId);
+      if (!p || p.isBot) return;
+      const text = String(msg.text ?? '').replace(/\s+/g, ' ').trim().slice(0, 140);
+      if (!text) return;
+      const now = Date.now();
+      if (now - (this.lastChat?.[userId] || 0) < 700) return; // rate limit
+      (this.lastChat ||= {})[userId] = now;
+      return this.broadcast({ t: 'chat', color: p.color, name: p.name, from: userId, text, at: now });
+    }
     if (msg.t === 'emote') {
       if (!EMOTES.includes(msg.e)) return;
       const p = this.playerFor(userId);
@@ -381,7 +391,7 @@ class Lobby {
   async onMessage(userId, msg) {
     if (!msg || typeof msg.t !== 'string') return;
     const room = this.userRoom.get(userId);
-    if (['roll', 'move', 'leave', 'emote'].includes(msg.t)) {
+    if (['roll', 'move', 'leave', 'emote', 'chat'].includes(msg.t)) {
       if (room) room.handle(userId, msg);
       return;
     }

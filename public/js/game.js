@@ -130,8 +130,10 @@ export class GameView {
       const em = document.createElement('div');
       em.className = 'emotes';
       em.innerHTML = EMOTES.map((e) => `<button type="button" data-e="${e}">${e}</button>`).join('')
+        + `<button type="button" data-chat aria-label="Chat" title="Chat">💬<i class="chat-badge" hidden></i></button>`
         + `<button type="button" data-snd aria-label="Emoji sounds" title="Emoji sounds">${isMuted() ? '🔇' : '🔊'}</button>`;
       em.onclick = (ev) => {
+        if (ev.target.closest('[data-chat]')) { this.c.toggleChat?.(); return; }
         const snd = ev.target.closest('[data-snd]');
         if (snd) { setMuted(!isMuted()); snd.textContent = isMuted() ? '🔇' : '🔊'; unlock(); return; }
         const b = ev.target.closest('[data-e]');
@@ -258,6 +260,16 @@ export class GameView {
     if (!legalMoves(this.state).includes(i)) return;
     this.board.clearMovable();
     this.c.move(i);
+  }
+
+  chatBubble(color, text) {
+    const x = this.cards.get(color);
+    if (!x) return;
+    const b = document.createElement('div');
+    b.className = 'chat-bubble';
+    b.textContent = text.length > 40 ? text.slice(0, 40) + '…' : text;
+    x.card.append(b);
+    setTimeout(() => b.remove(), 3500);
   }
 
   emoteFrom(color, e) {
@@ -431,6 +443,7 @@ export class OnlineController {
     this.rules = match.room.rules === 'hard' ? 'hard' : 'normal';
     this.myColors = new Set(match.you ? [match.you] : []);
     this.canEmote = true;
+    this.chat = { log: [], unread: 0, open: false };
     this.meta = this.metaFor(match.room);
     this.first = match;
     this.offs = [];
@@ -456,6 +469,7 @@ export class OnlineController {
       }),
       socket.on('state', (m) => this.view.update({ state: m.state, events: m.events, deadline: m.deadline })),
       socket.on('emote', (m) => this.view.emoteFrom(m.color, m.e)),
+      socket.on('chat', (m) => this.onChat(m)),
       socket.on('me', (m) => this.view.setCoins(m.me.coins)),
       socket.on('gameOver', (m) => this.view.queue.then(() => {
         const mine = this.myColors.has(m.winner);
@@ -482,6 +496,59 @@ export class OnlineController {
   move(i) { socket.send({ t: 'move', token: i }); }
   emote(e) { socket.send({ t: 'emote', e }); }
 
+  /* ---- Text chat ---- */
+  onChat(m) {
+    const mine = m.from === this.me.id;
+    this.chat.log.push({ name: m.name, text: m.text, color: m.color, mine });
+    if (this.chat.log.length > 100) this.chat.log.shift();
+    if (this.chat.open) this.renderChat(); else if (!mine) { this.chat.unread++; this.updateBadge(); }
+    if (!mine) this.view.chatBubble?.(m.color, m.text);
+  }
+
+  updateBadge() {
+    document.querySelectorAll('.chat-badge').forEach((b) => { b.hidden = !this.chat.unread; b.textContent = this.chat.unread > 9 ? '9+' : this.chat.unread; });
+  }
+
+  toggleChat() {
+    if (this.chat.open) return this.closeChat();
+    this.chat.open = true;
+    this.chat.unread = 0;
+    this.updateBadge();
+    const el = document.createElement('div');
+    el.className = 'chat-sheet';
+    el.innerHTML = `<div class="chat-head"><b>Chat</b><button type="button" data-x aria-label="Close">✕</button></div>
+      <div class="chat-log"></div>
+      <form class="chat-form"><input type="text" maxlength="140" placeholder="Type a message…" autocomplete="off" enterkeyhint="send"><button type="submit">Send</button></form>`;
+    el.querySelector('[data-x]').onclick = () => this.closeChat();
+    el.querySelector('form').onsubmit = (ev) => {
+      ev.preventDefault();
+      const inp = el.querySelector('input');
+      const text = inp.value.trim();
+      if (text) socket.send({ t: 'chat', text });
+      inp.value = '';
+      inp.focus();
+    };
+    document.body.append(el);
+    this.chatEl = el;
+    this.renderChat();
+    el.querySelector('input').focus();
+  }
+
+  closeChat() {
+    this.chat.open = false;
+    this.chatEl?.remove();
+    this.chatEl = null;
+  }
+
+  renderChat() {
+    const log = this.chatEl?.querySelector('.chat-log');
+    if (!log) return;
+    log.innerHTML = this.chat.log.length
+      ? this.chat.log.map((m) => `<div class="chat-msg${m.mine ? ' mine' : ''}"><span class="who" style="color:${HEX[m.color] || 'var(--gold)'}">${m.mine ? 'You' : esc(m.name)}</span> ${esc(m.text)}</div>`).join('')
+      : '<p class="muted chat-empty">Say hi to your opponent 👋</p>';
+    log.scrollTop = log.scrollHeight;
+  }
+
   async requestLeave() {
     if (this.view.state?.phase !== 'over') {
       const ok = await confirmModal({ title: 'Forfeit match?', body: `Leaving now forfeits your ${fmt(this.room.stake)} coin stake.`, ok: 'Forfeit' });
@@ -496,6 +563,7 @@ export class OnlineController {
   }
 
   destroy() {
+    this.chatEl?.remove();
     this.offs.forEach((off) => off());
     this.view?.destroy();
   }
