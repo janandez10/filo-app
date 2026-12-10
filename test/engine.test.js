@@ -257,3 +257,27 @@ test('a 6 with the whole team in the yard enters a token automatically', () => {
   applyHumanRoll(s, 6);
   assert.equal(s.tokens.red.filter((p) => p === 0).length, 1, 'one token entered');
 });
+
+test('hard mode: with nothing on the board a 6 goes straight onto the board, even from jail', () => {
+  const s = two();
+  s.tokens.red = [JAIL, JAIL, JAIL, JAIL];
+  const ev = applyHumanRoll(s, 6);
+  assert.ok(ev.some((e) => e.type === 'move' && e.to === 0));
+  assert.equal(s.tokens.red.filter((p) => p === 0).length, 1);
+});
+
+test('hard mode: once a token is on the board a 6 only releases jail to the yard', () => {
+  const s = two();
+  s.tokens.red = [5, JAIL, JAIL, JAIL];
+  applyRoll(s, 6);
+  assert.deepEqual(legalMoves(s), [0, 1, 2, 3]);
+  applyMove(s, 1);
+  assert.equal(s.tokens.red[1], -1);
+});
+
+test('hard mode: nothing on board, yard + jail mix → the yard token enters', () => {
+  const s = two();
+  s.tokens.red = [JAIL, -1, JAIL, JAIL];
+  applyRoll(s, 6);
+  assert.deepEqual(legalMoves(s), [1]);
+});

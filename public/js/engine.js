@@ -130,9 +130,26 @@ export function canMoveToken(p, dice) {
   return destination(p, dice) !== null;
 }
 
+/**
+ * Hard mode: a player with nothing on the board who rolls a 6 must first put a token on its start
+ * square (a yard token, or — if every token is in jail — a jailed one straight out). Only once a token
+ * is on the board can a 6 release other jailed tokens.
+ */
+function entryRoll(state, color) {
+  if (state.rules !== 'hard' || state.dice !== 6) return null;
+  const t = state.tokens[color];
+  if (t.some((p) => p >= 0 && p < FINISH)) return null;
+  const yard = [], jail = [];
+  t.forEach((p, i) => { if (p === YARD) yard.push(i); else if (p === JAIL) jail.push(i); });
+  const list = yard.length ? yard : jail;
+  return list.length ? list : null;
+}
+
 export function legalMoves(state) {
   if (state.phase !== 'move' || state.dice == null) return [];
   const color = currentPlayer(state).color;
+  const entry = entryRoll(state, color);
+  if (entry) return entry;
   const out = [];
   state.tokens[color].forEach((p, i) => { if (canMoveToken(p, state.dice)) out.push(i); });
   return out;
@@ -204,11 +221,11 @@ export function applyMove(state, tokenIdx) {
   const player = currentPlayer(state);
   const color = player.color;
   const from = state.tokens[color][tokenIdx];
-  if (from === undefined || !canMoveToken(from, state.dice)) throw new Error('Illegal move');
+  if (from === undefined || !legalMoves(state).includes(tokenIdx)) throw new Error('Illegal move');
 
   state.seq++;
   const events = [];
-  const to = destination(from, state.dice);
+  const to = from === JAIL && entryRoll(state, color) ? 0 : destination(from, state.dice);
   state.tokens[color][tokenIdx] = to;
   events.push({ type: 'move', color, token: tokenIdx, from, to });
 
