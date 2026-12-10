@@ -347,3 +347,32 @@ test('messages: photos, uploaded video/audio, locations', async () => {
   const list = await call('GET', '/api/chats', null, a.cookie);
   assert.equal(list.data.chats[0].last.text, '📍 Location');
 });
+
+test('messages: large videos/audio upload in parts and stream back with ranges', async () => {
+  const a = await signUp('Big Upload', `big.a${uniq}@gmail.com`, `0705${String(uniq).padStart(7, '0').slice(-6)}`);
+  const file = Buffer.alloc(2_500_000);
+  for (let i = 0; i < file.length; i++) file[i] = (i * 7 + (i >> 8)) & 255;
+  const st = await call('POST', '/api/chats/global/upload', { kind: 'clip', mime: 'video/mp4', size: file.length, dur: 33 }, a.cookie);
+  assert.equal(st.status, 200, JSON.stringify(st.data));
+  assert.equal(st.data.parts, 3);
+  const early = await call('POST', `/api/chats/global/upload/${st.data.id}/finish`, { kind: 'clip', dur: 33 }, a.cookie);
+  assert.equal(early.status, 400);                                   // parts missing
+  for (let i = 0; i < 3; i++) {
+    const part = file.subarray(i * st.data.part, (i + 1) * st.data.part).toString('base64');
+    assert.equal((await call('POST', `/api/chats/global/upload/${st.data.id}/chunk/${i}`, { data: part }, a.cookie)).status, 200);
+  }
+  const fin = await call('POST', `/api/chats/global/upload/${st.data.id}/finish`, { kind: 'clip', dur: 33 }, a.cookie);
+  assert.equal(fin.status, 200, JSON.stringify(fin.data));
+  assert.equal(fin.data.message.kind, 'clip');
+  const url = BASE + fin.data.message.media;
+  const full = Buffer.from(await (await fetch(url, { headers: { Cookie: a.cookie } })).arrayBuffer());
+  assert.ok(full.equals(file));
+  const r = await fetch(url, { headers: { Cookie: a.cookie, Range: 'bytes=999990-1000010' } });
+  assert.equal(r.status, 206);
+  assert.equal(r.headers.get('content-range'), `bytes 999990-1000010/${file.length}`);
+  assert.ok(Buffer.from(await r.arrayBuffer()).equals(file.subarray(999990, 1000011)));
+  const tail = await fetch(url, { headers: { Cookie: a.cookie, Range: 'bytes=-100' } });
+  assert.ok(Buffer.from(await tail.arrayBuffer()).equals(file.subarray(file.length - 100)));
+  assert.equal((await call('POST', '/api/chats/global/upload', { kind: 'clip', mime: 'video/mp4', size: 200_000_000 }, a.cookie)).status, 400);
+  assert.equal((await call('POST', '/api/chats/global/upload', { kind: 'image', mime: 'image/png', size: 100 }, a.cookie)).status, 400);
+});

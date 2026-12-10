@@ -511,6 +511,26 @@ const MEDIA = {
   image: { max: 2_800_000, dur: 0, mimes: /^image\/(jpeg|png|webp|gif)$/ },
 };
 const MEDIA_KEEP_MS = 14 * 86400_000;
+const UPLOAD_MAX = 100_000_000;        // per file
+const UPLOAD_PART = 1_000_000;         // bytes per chunk
+const MEDIA_TOTAL_CAP = 300_000_000;   // all chat media together (the free database is small): oldest go first
+
+async function purgeMedia() {
+  const t = Date.now();
+  await run('DELETE FROM chat_media_parts WHERE media_id IN (SELECT id FROM chat_media WHERE created_at < ? OR (done = 0 AND created_at < ?))', [t - MEDIA_KEEP_MS, t - 3600_000]);
+  await run('DELETE FROM chat_media WHERE created_at < ? OR (done = 0 AND created_at < ?)', [t - MEDIA_KEEP_MS, t - 3600_000]);
+}
+async function enforceMediaCap() {
+  for (let i = 0; i < 20; i++) {
+    const tot = await one('SELECT COALESCE(SUM(size), 0) AS n FROM chat_media');
+    if (Number(tot?.n || 0) <= MEDIA_TOTAL_CAP) return;
+    const old = await one('SELECT id FROM chat_media WHERE done = 1 ORDER BY created_at ASC LIMIT 1');
+    if (!old) return;
+    await run('DELETE FROM chat_media_parts WHERE media_id=?', [old.id]);
+    await run('DELETE FROM chat_media WHERE id=?', [old.id]);
+    await run("UPDATE messages SET deleted=1, text='', media=NULL WHERE media=?", [old.id]);
+  }
+}
 
 const roomOk = (room, uid) => {
   if (room === 'global') return { kind: 'global' };
@@ -644,8 +664,9 @@ router.add('POST', '/api/chats/:room/messages', async (ctx) => {
     dur = spec.dur ? Math.max(1, Math.min(spec.dur, Math.round(Number(ctx.body.dur) || 1))) : 0;
     media = crypto.randomBytes(12).toString('hex');
     const t0 = Date.now();
-    await run('DELETE FROM chat_media WHERE created_at < ?', [t0 - MEDIA_KEEP_MS]);
-    await run('INSERT INTO chat_media (id, room, owner_id, mime, data, created_at) VALUES (?,?,?,?,?,?)', [media, room, me.id, mime.split(';')[0], data, t0]);
+    await purgeMedia();
+    await run('INSERT INTO chat_media (id, room, owner_id, mime, data, created_at, size) VALUES (?,?,?,?,?,?,?)', [media, room, me.id, mime.split(';')[0], data, t0, Buffer.byteLength(data, 'base64')]);
+    await enforceMediaCap();
   }
   let replyTo = null;
   if (ctx.body.replyTo) {
@@ -659,6 +680,67 @@ router.add('POST', '/api/chats/:room/messages', async (ctx) => {
   await pushChat(room, info, me, { t: 'chat', msg }, await pushCtx(info, me));
   await run(`INSERT INTO chat_reads (user_id, room, last_id) VALUES (?,?,?)
              ON CONFLICT (user_id, room) DO UPDATE SET last_id = excluded.last_id`, [me.id, room, msg.id]);
+  return { message: msg };
+});
+
+/* ---- Large uploads (videos / audio files): start → chunks → finish ---- */
+router.add('POST', '/api/chats/:room/upload', async (ctx) => {
+  const me = await requireUser(ctx);
+  const room = ctx.params.room;
+  const info = roomOk(room, me.id);
+  if (!info) throw new HttpError(404, 'Chat not found');
+  limit(`upstart:${me.id}`, 20, 60_000);
+  const kind = ctx.body.kind === 'voice' ? 'voice' : ctx.body.kind === 'clip' ? 'clip' : null;
+  if (!kind) throw new HttpError(400, 'Only videos and audio can be uploaded this way');
+  const mime = String(ctx.body.mime || '');
+  if (!MEDIA[kind].mimes.test(mime)) throw new HttpError(400, 'Unsupported file format');
+  const size = Math.floor(Number(ctx.body.size) || 0);
+  if (size < 1) throw new HttpError(400, 'Empty file');
+  if (size > UPLOAD_MAX) throw new HttpError(400, `That file is too large (max ${UPLOAD_MAX / 1e6} MB)`);
+  await purgeMedia();
+  const id = crypto.randomBytes(12).toString('hex');
+  await run('INSERT INTO chat_media (id, room, owner_id, mime, data, created_at, size, parts, done) VALUES (?,?,?,?,?,?,?,?,0)',
+    [id, room, me.id, mime.split(';')[0], '', Date.now(), size, Math.ceil(size / UPLOAD_PART)]);
+  return { id, part: UPLOAD_PART, parts: Math.ceil(size / UPLOAD_PART) };
+});
+
+router.add('POST', '/api/chats/:room/upload/:id/chunk/:i', async (ctx) => {
+  const me = await requireUser(ctx);
+  limit(`upchunk:${me.id}`, 600, 60_000);
+  const mrow = await one('SELECT * FROM chat_media WHERE id=? AND owner_id=? AND room=?', [ctx.params.id, me.id, ctx.params.room]);
+  if (!mrow || mrow.done) throw new HttpError(404, 'Upload not found');
+  const i = Number(ctx.params.i);
+  const data = String(ctx.body.data || '');
+  if (!(i >= 0 && i < mrow.parts) || !data || data.length > UPLOAD_PART * 1.4 || !/^[A-Za-z0-9+/=]+$/.test(data)) throw new HttpError(400, 'Bad upload part');
+  await run('INSERT INTO chat_media_parts (media_id, idx, data) VALUES (?,?,?) ON CONFLICT (media_id, idx) DO UPDATE SET data = excluded.data', [mrow.id, i, data]);
+  return { ok: true };
+});
+
+router.add('POST', '/api/chats/:room/upload/:id/finish', async (ctx) => {
+  const me = await requireUser(ctx);
+  const room = ctx.params.room;
+  const info = roomOk(room, me.id);
+  if (!info) throw new HttpError(404, 'Chat not found');
+  const mrow = await one('SELECT * FROM chat_media WHERE id=? AND owner_id=? AND room=?', [ctx.params.id, me.id, room]);
+  if (!mrow || mrow.done) throw new HttpError(404, 'Upload not found');
+  const have = await one('SELECT COUNT(*) AS n FROM chat_media_parts WHERE media_id=?', [mrow.id]);
+  if (Number(have.n) !== Number(mrow.parts)) throw new HttpError(400, 'Upload incomplete — please try again');
+  const kind = ctx.body.kind === 'voice' ? 'voice' : 'clip';
+  const dur = Math.max(1, Math.min(86400, Math.round(Number(ctx.body.dur) || 1)));
+  let replyTo = null;
+  if (ctx.body.replyTo) {
+    const q = await one('SELECT id FROM messages WHERE id=? AND room=?', [Number(ctx.body.replyTo), room]);
+    if (q) replyTo = Number(q.id);
+  }
+  await run('UPDATE chat_media SET done=1 WHERE id=?', [mrow.id]);
+  const at = Date.now();
+  await run('INSERT INTO messages (room, sender_id, text, created_at, kind, media, dur, reply_to) VALUES (?,?,?,?,?,?,?,?)', [room, me.id, '', at, kind, mrow.id, dur, replyTo]);
+  const row = await one('SELECT id FROM messages WHERE room=? AND sender_id=? AND created_at=? ORDER BY id DESC LIMIT 1', [room, me.id, at]);
+  const msg = await loadMsg(row.id);
+  await pushChat(room, info, me, { t: 'chat', msg }, await pushCtx(info, me));
+  await run(`INSERT INTO chat_reads (user_id, room, last_id) VALUES (?,?,?)
+             ON CONFLICT (user_id, room) DO UPDATE SET last_id = excluded.last_id`, [me.id, room, msg.id]);
+  await enforceMediaCap();
   return { message: msg };
 });
 
@@ -689,7 +771,7 @@ router.add('POST', '/api/chats/:room/messages/:id/edit', async (ctx) => {
 router.add('POST', '/api/chats/:room/messages/:id/delete', async (ctx) => {
   const { me, room, info, m } = await ownMessage(ctx);
   await run("UPDATE messages SET deleted=1, text='', media=NULL WHERE id=?", [m.id]);
-  if (m.media) await run('DELETE FROM chat_media WHERE id=?', [m.media]);
+  if (m.media) { await run('DELETE FROM chat_media_parts WHERE media_id=?', [m.media]); await run('DELETE FROM chat_media WHERE id=?', [m.media]); }
   const msg = await loadMsg(m.id);
   await pushChat(room, info, me, { t: 'chatUpdate', msg }, await pushCtx(info, me));
   return { message: msg };
@@ -699,7 +781,33 @@ router.add('POST', '/api/chats/:room/messages/:id/delete', async (ctx) => {
 router.add('GET', '/api/media/:id', async (ctx) => {
   const me = await requireUser(ctx);
   const r = await one('SELECT * FROM chat_media WHERE id=?', [ctx.params.id]);
-  if (!r || !roomOk(r.room, me.id)) throw new HttpError(404, 'Not found');
+  if (!r || !roomOk(r.room, me.id) || !r.done) throw new HttpError(404, 'Not found');
+  if (r.parts > 0) {                                   // big upload stored in 1 MB parts: stream only what is asked for
+    const total = Number(r.size);
+    const h = { 'Content-Type': r.mime, 'Accept-Ranges': 'bytes', 'Cache-Control': 'private, max-age=86400' };
+    const rg = /^bytes=(\d*)-(\d*)$/.exec(ctx.req.headers.range || '');
+    let start = 0; let end = total - 1; let status = 200;
+    if (rg && (rg[1] || rg[2])) {
+      start = rg[1] ? Number(rg[1]) : Math.max(0, total - Number(rg[2]));
+      end = rg[1] && rg[2] ? Math.min(Number(rg[2]), total - 1) : total - 1;
+      if (start > end || start >= total) { ctx.raw = { status: 416, headers: { ...h, 'Content-Range': `bytes */${total}` }, body: '' }; return; }
+      status = 206;
+      h['Content-Range'] = `bytes ${start}-${end}/${total}`;
+    }
+    h['Content-Length'] = end - start + 1;
+    async function* gen() {
+      for (let i = Math.floor(start / UPLOAD_PART); i <= Math.floor(end / UPLOAD_PART); i++) {
+        const part = await one('SELECT data FROM chat_media_parts WHERE media_id=? AND idx=?', [r.id, i]);
+        if (!part) return;
+        const b = Buffer.from(part.data, 'base64');
+        const from = Math.max(0, start - i * UPLOAD_PART);
+        const to = Math.min(b.length, end - i * UPLOAD_PART + 1);
+        yield b.subarray(from, to);
+      }
+    }
+    ctx.raw = { status, headers: h, chunks: gen() };
+    return;
+  }
   const buf = Buffer.from(r.data, 'base64');
   const headers = { 'Content-Type': r.mime, 'Accept-Ranges': 'bytes', 'Cache-Control': 'private, max-age=86400' };
   const range = /^bytes=(\d*)-(\d*)$/.exec(ctx.req.headers.range || '');

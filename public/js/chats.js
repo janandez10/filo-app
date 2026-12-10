@@ -485,6 +485,30 @@ export function chatScreen(app, ctx, room) {
     if (!blob) throw new Error('Could not prepare the picture');
     return blob;
   }
+  /** Videos / audio of any size up to the server cap: sent in 1 MB parts with a progress bar. */
+  async function uploadLarge(file, kind, dur, label) {
+    const bar = document.createElement('div');
+    bar.className = 'up-bar';
+    bar.innerHTML = `<span data-t>Uploading ${label}… 0%</span><i><b></b></i><button type="button" aria-label="Cancel">✕</button>`;
+    app.querySelector('.chat-screen').append(bar);
+    let cancelled = false;
+    bar.querySelector('button').onclick = () => { cancelled = true; };
+    const set = (p) => { bar.querySelector('[data-t]').textContent = `Uploading ${label}… ${p}%`; bar.querySelector('b').style.width = `${p}%`; };
+    try {
+      const st = await api.post(`/api/chats/${room}/upload`, { kind, mime: file.type || 'application/octet-stream', size: file.size, dur });
+      for (let i = 0; i < st.parts; i++) {
+        if (cancelled) throw new Error('Upload cancelled');
+        const data = await toBase64(file.slice(i * st.part, (i + 1) * st.part));
+        for (let tries = 0; ; tries++) {
+          try { await api.post(`/api/chats/${room}/upload/${st.id}/chunk/${i}`, { data }); break; } catch (e) { if (tries >= 3 || cancelled) throw e; await new Promise((r) => setTimeout(r, 800 * (tries + 1))); }
+        }
+        set(Math.round(((i + 1) / st.parts) * 100));
+      }
+      const r = await api.post(`/api/chats/${room}/upload/${st.id}/finish`, { kind, dur, replyTo: replyTo?.id });
+      clearCtx();
+      add([r.message]);
+    } finally { bar.remove(); }
+  }
   async function sendFile(file) {
     if (!file) return;
     try {
@@ -493,13 +517,9 @@ export function chatScreen(app, ctx, room) {
         const blob = await compressImage(file);
         await post({ kind: 'image', mime: 'image/jpeg', data: await readB64(blob) });
       } else if (file.type.startsWith('video/')) {
-        if (file.size > 6_500_000) throw new Error('Video is too big (max 6 MB — try a shorter clip)');
-        toast('Sending video…', 'info', 2500);
-        await post({ kind: 'clip', mime: file.type, data: await readB64(file), dur: await mediaDuration(file, 'video') });
+        await uploadLarge(file, 'clip', await mediaDuration(file, 'video'), 'video');
       } else if (file.type.startsWith('audio/')) {
-        if (file.size > 3_900_000) throw new Error('Audio file is too big (max 4 MB)');
-        toast('Sending audio…', 'info', 2000);
-        await post({ kind: 'voice', mime: file.type, data: await readB64(file), dur: await mediaDuration(file, 'audio') });
+        await uploadLarge(file, 'voice', await mediaDuration(file, 'audio'), 'audio');
       } else throw new Error('Only photos, videos and audio can be sent');
     } catch (e) { toast(e.message, 'error', 4000); }
   }

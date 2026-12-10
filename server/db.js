@@ -127,7 +127,16 @@ const TABLES = (pg) => {
       owner_id   INTEGER NOT NULL,
       mime       TEXT NOT NULL,
       data       TEXT NOT NULL,
-      created_at ${big} NOT NULL
+      created_at ${big} NOT NULL,
+      size       ${big} NOT NULL DEFAULT 0,
+      parts      INTEGER NOT NULL DEFAULT 0,
+      done       INTEGER NOT NULL DEFAULT 1
+    )`,
+    `CREATE TABLE IF NOT EXISTS chat_media_parts (
+      media_id TEXT NOT NULL,
+      idx      INTEGER NOT NULL,
+      data     TEXT NOT NULL,
+      PRIMARY KEY (media_id, idx)
     )`,
     `CREATE TABLE IF NOT EXISTS chat_reads (
       user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -143,6 +152,9 @@ const MSG_COLS = (pg) => [
   ['kind', "TEXT NOT NULL DEFAULT 'text'"], ['media', 'TEXT'], ['dur', 'INTEGER NOT NULL DEFAULT 0'],
   ['reply_to', 'INTEGER'], ['edited_at', pg ? 'BIGINT' : 'INTEGER'], ['deleted', 'INTEGER NOT NULL DEFAULT 0'],
 ];
+
+/** Columns added to `chat_media` for large (chunked) uploads. */
+const MEDIA_COLS = (pg) => [['size', `${pg ? 'BIGINT' : 'INTEGER'} NOT NULL DEFAULT 0`], ['parts', 'INTEGER NOT NULL DEFAULT 0'], ['done', 'INTEGER NOT NULL DEFAULT 1']];
 
 /** Run after the tables exist: one readable, name-sorted account sheet (open this in Neon / any SQL client). */
 const POST = [
@@ -192,6 +204,7 @@ async function makePg(url) {
   await pool.query('ALTER TABLE users ADD COLUMN IF NOT EXISTS avatar TEXT');
   await pool.query('ALTER TABLE users ADD COLUMN IF NOT EXISTS avatar_v INTEGER NOT NULL DEFAULT 0');
   for (const [col, def] of MSG_COLS(true)) await pool.query(`ALTER TABLE messages ADD COLUMN IF NOT EXISTS ${col} ${def}`);
+  for (const [col, def] of MEDIA_COLS(true)) await pool.query(`ALTER TABLE chat_media ADD COLUMN IF NOT EXISTS ${col} ${def}`);
   for (const s of POST) await pool.query(s);
   return {
     kind: 'postgres',
@@ -232,6 +245,8 @@ async function makeSqlite(file) {
   for (const s of TABLES(false)) db.exec(s);
   const msgCols = db.prepare('PRAGMA table_info(messages)').all().map((c) => c.name);
   for (const [col, def] of MSG_COLS(false)) if (!msgCols.includes(col)) db.exec(`ALTER TABLE messages ADD COLUMN ${col} ${def}`);
+  const mediaCols = db.prepare('PRAGMA table_info(chat_media)').all().map((c) => c.name);
+  for (const [col, def] of MEDIA_COLS(false)) if (!mediaCols.includes(col)) db.exec(`ALTER TABLE chat_media ADD COLUMN ${col} ${def}`);
   const txCols = db.prepare('PRAGMA table_info(transactions)').all().map((c) => c.name);
   if (!txCols.includes('ref')) db.exec('ALTER TABLE transactions ADD COLUMN ref TEXT');
   for (const s of POST) db.exec(s);

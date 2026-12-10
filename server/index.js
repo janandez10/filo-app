@@ -44,11 +44,20 @@ const server = http.createServer(async (req, res) => {
   };
   try {
     ctx.userId = await sessionUserId(cookies[SESSION_COOKIE]);
-    if (req.method !== 'GET') ctx.body = await readJson(req, pathname === '/api/profile/avatar' ? 400_000 : (ctx.userId && /^\/api\/chats\/[^/]+\/messages$/.test(pathname)) ? 9_500_000 : undefined);
+    if (req.method !== 'GET') ctx.body = await readJson(req, pathname === '/api/profile/avatar' ? 400_000 : (ctx.userId && /^\/api\/chats\/[^/]+\/messages$/.test(pathname)) ? 9_500_000 : (ctx.userId && /^\/api\/chats\/[^/]+\/upload\/[^/]+\/chunk\/\d+$/.test(pathname)) ? 2_000_000 : undefined);
     const data = await match.handler(ctx);
     const headers = setCookies.length ? { 'Set-Cookie': setCookies } : {};
     if (ctx.raw) {
       res.writeHead(ctx.raw.status, { ...ctx.raw.headers, ...headers });
+      if (ctx.raw.chunks) {                       // big files: stream part by part instead of holding them in memory
+        try {
+          for await (const buf of ctx.raw.chunks) {
+            if (res.destroyed) break;
+            if (!res.write(buf)) await new Promise((r) => { res.once('drain', r); res.once('close', r); });
+          }
+        } catch (err) { console.error('[http] stream', err.message); }
+        return res.end();
+      }
       return res.end(ctx.raw.body);
     }
     sendJson(res, 200, data ?? { ok: true }, headers);
