@@ -511,7 +511,7 @@ const MEDIA = {
   image: { max: 2_800_000, dur: 0, mimes: /^image\/(jpeg|png|webp|gif)$/ },
 };
 const MEDIA_KEEP_MS = 14 * 86400_000;
-const UPLOAD_MAX = 100_000_000;        // per file
+const UPLOAD_MAX = 10_000_000;         // per file (videos and audio)
 const UPLOAD_PART = 1_000_000;         // bytes per chunk
 const MEDIA_TOTAL_CAP = 300_000_000;   // all chat media together (the free database is small): oldest go first
 

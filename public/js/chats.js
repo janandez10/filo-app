@@ -10,6 +10,7 @@ import * as perms from './perms.js';
 const GLOBAL_ICON = '🎲';
 const QUICK = ['GG 👍', 'Rematch?', 'Nice move ✨', 'Good luck 🍀', 'Well played'];
 const STICKERS = ['😂', '😎', '🔥', '👏', '😭', '💪', '🎲', '🏆', '👑', '🤝', '😡', '🥳', '💀', '🙏', '❤️', '👍', '🤣', '😤', '🍀', '⚡', '🎯', '🤯', '😴', '🫡'];
+const MAX_UPLOAD = 10_000_000; // videos and audio files: 10 MB each
 const VOICE_MAX = 120;
 const VIDEO_MAX = 45;
 
@@ -485,8 +486,9 @@ export function chatScreen(app, ctx, room) {
     if (!blob) throw new Error('Could not prepare the picture');
     return blob;
   }
-  /** Videos / audio of any size up to the server cap: sent in 1 MB parts with a progress bar. */
+  /** Videos / audio up to 10 MB: sent in 1 MB parts with a progress bar. */
   async function uploadLarge(file, kind, dur, label) {
+    if (file.size > MAX_UPLOAD) throw new Error(`That ${label} is ${(file.size / 1e6).toFixed(1)} MB — the limit is 10 MB`);
     const bar = document.createElement('div');
     bar.className = 'up-bar';
     bar.innerHTML = `<span data-t>Uploading ${label}… 0%</span><i><b></b></i><button type="button" aria-label="Cancel">✕</button>`;

@@ -373,6 +373,6 @@ test('messages: large videos/audio upload in parts and stream back with ranges',
   assert.ok(Buffer.from(await r.arrayBuffer()).equals(file.subarray(999990, 1000011)));
   const tail = await fetch(url, { headers: { Cookie: a.cookie, Range: 'bytes=-100' } });
   assert.ok(Buffer.from(await tail.arrayBuffer()).equals(file.subarray(file.length - 100)));
-  assert.equal((await call('POST', '/api/chats/global/upload', { kind: 'clip', mime: 'video/mp4', size: 200_000_000 }, a.cookie)).status, 400);
+  assert.equal((await call('POST', '/api/chats/global/upload', { kind: 'clip', mime: 'video/mp4', size: 10_000_001 }, a.cookie)).status, 400);
   assert.equal((await call('POST', '/api/chats/global/upload', { kind: 'image', mime: 'image/png', size: 100 }, a.cookie)).status, 400);
 });
