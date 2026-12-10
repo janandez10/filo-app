@@ -1,0 +1,5 @@
+total 1932
+drwxr-xr-x 2 runner runner    4096 Dec 10 01:10 .
+drwxr-xr-x 3 runner runner    4096 Dec 10 01:10 ..
+-rw-r--r-- 1 runner runner       0 Dec 10 01:10 BUILDS.txt
+-rw-r--r-- 1 runner runner 1969637 Dec 10 01:10 LudoLeague-latest.apk
